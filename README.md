@@ -9,25 +9,34 @@ server that owns the checkout.
 
 ## Side Chats and Relay
 
-Use **⌘⌥N** (Ctrl+Alt+N), `/side`, or **New Side Chat** to fork a conversation
-in a separate native session. `/side investigate the test failure` sends the
-text to the child after the fork succeeds. The GUI command receives only text:
-file attachments and comments stay in the parent draft. OpenCode needs some
-history to fork. A running parent can continue; the fork gets the history the
-host has settled, excluding staged undo. **Both chats share files and edits.**
+Click **+ Side chat** above the composer, use **⌘⌥N** (Ctrl+Alt+N), choose
+**New Side Chat**, or type `/side`. `/side investigate the test failure` names
+the chat from the first line and sends the question **only to the child**.
+Without an argument the child opens with a separate blank draft. The desktop
+slash command passes plain text; images, path attachments and comment chips
+stay in the parent. Inline mentions become text.
 
-Open **Side chats** by the composer or in the panel menu. Follow the parent
-link, browse the nested family, or fork again. The panel shows how many messages
-were inherited; the SDK can't collapse those rows in the native timeline.
-**Start fresh** creates an empty sibling with the same parent. The existing
-chat stays available. If setup or submission fails, return to the original
-panel to copy the input or retry in the existing child when its boundary was
-captured. Dismiss recovery to start another fork.
+The parent can keep working. The child inherits settled history up to any
+staged undo. With an empty source, Jello creates a linked empty session instead.
+**Both chats share files and edits.** The header indicates inherited history;
+OpenCode still displays those rows in the native timeline.
+
+**Back · name** returns one level. Click a named child to reopen it, including
+after closing its tab. Running, failed and ready icons update without an open
+panel. **+N more** opens the project hierarchy after eight direct children.
+Change pill visibility in **Settings → Jello → Side chat pills**.
+
+Toggle **Sessions** with `/sessions` or open it from the panel menu. The tree
+includes ordinary conversations and marks ordinary forks separately. Only
+registered Jello links nest. **Family actions → Start fresh sibling** creates
+an empty chat with the same parent. For an interrupted start, return to the
+original session to copy the input or retry in the existing child. The native
+sidebar can still list side chats; see [Desktop capabilities and verification](docs/side-chats.md).
 
 1. In an idle child choose **Relay to parent** or **Relay & archive**. Relay
    stages new completed work since the fork or last accepted relay. Review
    warnings for different directories or a missing relay marker after undo.
-2. In the parent's **Side chats → Relay inbox**, expand a receipt to review
+2. In the parent's **Relay inbox** pill or **Sessions → Relay inbox**, expand a receipt to review
    the quoted digest and file list. Choose **Attach Relay** to add it to the
    current draft, then send that draft when ready. Staging never prompts,
    interrupts or wakes the parent. The SDK has no atomic next-prompt delivery

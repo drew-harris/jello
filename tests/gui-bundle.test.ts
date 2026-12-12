@@ -38,6 +38,8 @@ test("the production GUI bundle can start a query without Node process globals",
       dispose = cleanup
       exports.default!.setup({
         id: "jello", add() {},
+        sessions: { current: () => undefined }, // Home: no routed composer
+        stores: { sidePills: { value: { create: true, back: true, children: true, relay: true } } },
         provide(token: unknown, value: unknown) { provided.set(token, value) },
         use(token: unknown) { return () => ({ status: "active", value: provided.get(token) }) },
       })

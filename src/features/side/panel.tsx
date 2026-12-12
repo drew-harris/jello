@@ -1,6 +1,7 @@
 import { usePlugin, type MountedSession } from "@opencode/plugin/gui"
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
-import type { Family, InboxPage, Member, Receipt } from "./model"
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { inheritance, sessionTree, type Family, type InboxPage, type Member, type Receipt } from "./model"
+import { liveMember, state } from "./navigation"
 
 function available(member?: Member) {
   return !!member && !member.missing && !member.archived
@@ -60,6 +61,11 @@ function RelayDetails(props: { receipt: Receipt; now: number; latest?: boolean }
 export function FamilyPanel(props: {
   session: MountedSession
   family: Family | undefined
+  sessions: Member[]
+  moreSessions: boolean
+  loadMore(): void
+  inboxOpen: boolean
+  toggleInbox(): void
   inbox: InboxPage | undefined
   page: number
   inboxLoading: boolean
@@ -86,22 +92,29 @@ export function FamilyPanel(props: {
   const open = (id: string) => ctx.tabs.open({ server: props.session.server.id, id }, { focus: true })
   // Key both lists by ID so refreshes keep keyboard focus and expanded receipts.
   const members = createMemo(() => new Map(props.family?.members.map(m => [m.id, m])))
+  const tree = createMemo(() => {
+    const rows = props.sessions.map(row => liveMember(props.session, row)).filter(available)
+    return new Map(sessionTree(rows, props.family?.members ?? []).map(m => [m.id, m]))
+  })
   const inbox = createMemo(() => new Map(props.inbox?.receipts.map(r => [r.id, r])))
   const current = () => members().get(props.session.id)
   const parent = () => members().get(props.family?.link?.parent ?? "")
   const targets = createMemo(() => props.family?.members.filter(available) ?? [])
   const different = (m?: Member) => !!m?.directory && m.directory !== props.session.directory
   const blocked = () => props.pending || !available(current())
-  const relayDisabled = () => blocked() || !available(parent()) || !!props.reason
+  const relayDisabled = () => blocked() || current()?.busy || !available(parent()) || !!props.reason
   const status = () => {
     if (props.pending) return "Working…"
     if (props.loading) return props.family ? "Refreshing…" : "Loading…"
     return ""
   }
 
-  return <section class="jello-side-panel" aria-label="Side chats">
+  return <section class="jello-side-panel" aria-label="Sessions">
     <header class="jello-side-line">
-      <h2>Side chats</h2>
+      <ui.Button size="small" icon="plus" disabled={props.pending || !!current()?.archived} onClick={() => props.fork()}>Side chat</ui.Button>
+      <ui.Button size="small" variant="ghost-muted" icon="outline-quote" onClick={() => props.toggleInbox()}>
+        {props.inboxOpen ? "Show sessions" : "Relay inbox"}
+      </ui.Button>
       <small role="status">{status()}</small>
     </header>
     <Show when={props.error}>
@@ -110,67 +123,61 @@ export function FamilyPanel(props: {
         <ui.Button size="small" disabled={props.loading || props.pending} onClick={() => props.retry()}>Retry</ui.Button>
       </div>
     </Show>
-    <Show when={props.family}>{family => <>
-      <div class="jello-side-line">
-        <ui.Button size="small" icon="fork" disabled={blocked()} onClick={() => props.fork()}>Fork side chat</ui.Button>
-        <Show when={family().link}>
-          <ui.Button size="small" icon="new-session" disabled={blocked() || !available(parent())}
-            onClick={() => props.fresh()}>Start fresh</ui.Button>
-        </Show>
-      </div>
-      <p>Fork copies this chat’s history. <Show when={family().link}>Start fresh keeps the same parent without copying messages. </Show>
-        Chats in this directory share files and edits.</p>
-
-      <Show when={family().link}>{link => <section aria-label="Relay to parent">
-        <div class="jello-side-line"><h3>Parent</h3><ChatLink member={parent()} open={open} /></div>
-        <p>{link().fresh ? "Started fresh" : "Forked"} · {count(link().count, "message")} inherited</p>
-        <Show when={different(parent())}>
-          <p class="jello-side-warning"><span aria-hidden="true"><ui.Icon name="warning" size="small" /></span>
-            The parent uses a different directory. Relaying won’t copy your edits.</p>
-        </Show>
-        <div class="jello-side-line">
-          <ui.Button size="small" icon="arrow-undo-down" disabled={relayDisabled()} onClick={() => props.relay(false)}>Relay to parent</ui.Button>
-          <ui.Button size="small" disabled={relayDisabled()} onClick={() => props.relay(true)}>Relay &amp; archive</ui.Button>
-        </div>
-        <p>{props.reason || "Relay saves new work in the parent’s inbox. Attach it there to include it in a prompt."}</p>
-        <Show when={family().latest}>{latest => <RelayDetails latest receipt={latest()} now={now()} />}</Show>
-      </section>}</Show>
-
-      <section aria-label="Chat family">
-        <h3>Family</h3>
+    <Show when={!props.inboxOpen}>
+      <nav aria-label="Project sessions">
         <ol>
-          <For each={[...members().keys()]}>{id => {
-            const member = () => members().get(id)!
+          <For each={[...tree().keys()]}>{id => {
+            const member = () => tree().get(id)!
             const selected = () => id === props.session.id
-            return <li class="jello-side-row" aria-level={member().depth + 1} aria-current={selected()}
+            const status = () => state(member())
+            let row!: HTMLLIElement
+            onMount(() => { if (selected()) row.scrollIntoView({ block: "nearest" }) })
+            return <li ref={row} class="jello-side-row" aria-level={member().depth + 1} aria-current={selected()}
               style={{ "margin-inline-start": `min(${member().depth * 14}px, 35%)` }}>
               <button type="button" class="jello-side-chat" disabled={member().missing || selected()}
-                title={`${member().title}\n${member().directory}`} onClick={() => open(id)}>
-                <span aria-hidden="true"><ui.Icon name={member().depth ? "branch-out" : "comment"} size="small" /></span>
-                <span class="jello-side-copy">
-                  <span class="jello-side-title">{member().title}</span>
-                  <span class="jello-side-meta">
-                    <Show when={selected()}><strong>Current</strong></Show>
-                    <Show when={id === family().link?.parent}><span>Parent</span></Show>
-                    <Show when={member().missing}><span>Missing</span></Show>
-                    <Show when={member().archived}><span>Archived</span></Show>
-                    <Show when={member().busy}><span class="jello-side-running">Running</span></Show>
-                    <Show when={member().unread}><strong>Unread</strong></Show>
-                    <Show when={member().failed}><span class="jello-side-failed">Failed</span></Show>
-                    <Show when={member().updated > 0}><Age time={member().updated} now={now()} /></Show>
-                  </span>
-                  <Show when={different(member())}><small class="jello-side-warning">Different directory: {member().directory}</small></Show>
-                </span>
+                title={`${member().title} · ${status()}\n${member().directory}`} onClick={() => open(id)}>
+                <span class="jello-side-dot" data-state={status()} role="img" aria-label={status()} />
+                <Show when={member().parent}><span aria-hidden="true"><ui.Icon name="branch-out" size="small" /></span></Show>
+                <span class="jello-side-title" classList={{ "jello-side-unread": member().unread }}>{member().title}</span>
+                <Show when={member().fork && !member().parent}><small>Fork</small></Show>
+                <Show when={member().parent && !member().depth}><small>Side chat</small></Show>
+                <Show when={member().archived}><small>Archived</small></Show>
+                <Show when={different(member())}><small class="jello-side-warning">Other directory</small></Show>
               </button>
-              <Show when={available(member())}>
+              <Show when={members().has(id) && available(member())}>
                 <ui.Tooltip value="Archive only this chat">
-                  <ui.IconButton icon="archive" label={`Archive only ${member().title}`} disabled={props.pending}
+                  <ui.IconButton icon="archive" label={`Archive only ${member().title}`} disabled={props.pending || member().busy}
                     onClick={() => props.archive([id])} />
                 </ui.Tooltip>
               </Show>
             </li>
           }}</For>
         </ol>
+        <Show when={props.moreSessions}>
+          <ui.Button size="small" variant="ghost-muted" disabled={props.loading} onClick={() => props.loadMore()}>Load older sessions</ui.Button>
+        </Show>
+      </nav>
+      <Show when={props.family?.link}>{link => <section aria-label="Relay to parent">
+        <div class="jello-side-line"><h3>Parent</h3><ChatLink member={parent()} open={open} /></div>
+        <p>{inheritance(link())}<Show when={parent()?.directory}> · {different(parent()) ? "Different directories" : "Shared files"}</Show></p>
+        <Show when={different(parent())}>
+          <p class="jello-side-warning">Relay won’t copy your edits to the parent checkout.</p>
+        </Show>
+        <div class="jello-side-line">
+          <ui.Button size="small" icon="arrow-undo-down" disabled={relayDisabled()} onClick={() => props.relay(false)}>Relay</ui.Button>
+          <ui.Button size="small" disabled={relayDisabled()} onClick={() => props.relay(true)}>Relay &amp; archive</ui.Button>
+        </div>
+        <p>{current()?.busy ? "Wait for this side chat to finish." : props.reason || "Saves new work in the parent’s inbox. Attach it there to include it in a prompt."}</p>
+        <Show when={props.family?.latest}>{latest => <RelayDetails latest receipt={latest()} now={now()} />}</Show>
+      </section>}</Show>
+      <Show when={props.family?.link || targets().length > 1}>
+      <details>
+        <summary>Family actions</summary>
+        <Show when={props.family?.link}>
+          <ui.Button size="small" icon="new-session" disabled={blocked() || !available(parent())}
+            onClick={() => props.fresh()}>Start fresh sibling</ui.Button>
+          <p>Same parent, no inherited messages. This chat stays available.</p>
+        </Show>
         <Show when={targets().length > 1}>
           <div class="jello-side-line">
             <ui.Button size="small" variant="ghost-muted" icon="archive" disabled={props.pending}
@@ -178,8 +185,10 @@ export function FamilyPanel(props: {
             <small>Includes {count(targets().filter(m => m.depth > 0).length, "descendant")}</small>
           </div>
         </Show>
-      </section>
-
+      </details>
+      </Show>
+    </Show>
+    <Show when={props.inboxOpen}>
       <section aria-label="Relay inbox">
         <div class="jello-side-line">
           <h3>Relay inbox</h3>
@@ -217,6 +226,6 @@ export function FamilyPanel(props: {
           }}</For>
         </Show>
       </section>
-    </>}</Show>
+    </Show>
   </section>
 }

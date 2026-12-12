@@ -34,10 +34,11 @@ function history(...pages: SessionMessageInfo[][]) {
   return { client, calls }
 }
 
-test("inspectBoundary counts the actual rewritten history, including its trailing marker", async () => {
-  const { client } = history([idle, assistant("fork_9", 2)], [user("fork_2")])
-  assert.deepEqual(await inspectBoundary(client, child), { id: "fork_10", count: 3 })
-  assert.deepEqual(await inspectBoundary(history().client, { ...child, fork: undefined }), { id: "", count: 0 })
+test("the boundary is one row even for a long rewritten history ending in a marker", async () => {
+  const { client, calls } = history([idle], Array.from({ length: 10_000 }, (_, i) => user(`fork_${i}`)))
+  assert.equal(await inspectBoundary(client, child), "fork_10")
+  assert.deepEqual(calls, [{ sessionID: child.id, order: "desc", limit: 1 }])
+  assert.equal(await inspectBoundary(history().client, { ...child, fork: undefined }), "")
 })
 
 test("since follows opaque tokens to the exclusive cursor and preserves sequence across equal timestamps", async () => {
@@ -51,7 +52,7 @@ test("since follows opaque tokens to the exclusive cursor and preserves sequence
 test("a staged undo hides its target and the whole newer suffix across pages", async () => {
   const session = { ...child, revert: { messageID: "undo" } }
   const source = () => history([assistant("a", 3)], [user("undo"), user("z")], [idle]).client
-  assert.deepEqual(await inspectBoundary(source(), session), { id: "z", count: 2 })
+  assert.equal(await inspectBoundary(source(), session), "z")
   assert.deepEqual(await since(source(), session, idle.id), [user("z")])
   assert.equal(await hasNew(source(), session, "z"), false)
   await assert.rejects(since(source(), session, "undo"), CursorError)

@@ -14,6 +14,9 @@ export function normalizeDiffFontSize(value: number | undefined): number {
 // Add `os: ["macos", "linux"]` to limit the plugin to some operating systems.
 export const definition = Plugin.define({
   stores: {
+    sidePills: Store.global(Schema.Struct({
+      create: Schema.Boolean, back: Schema.Boolean, children: Schema.Boolean, relay: Schema.Boolean,
+    }), { create: true, back: true, children: true, relay: true }),
     sideRecovery: Store.session(Schema.Struct({
       directory: Schema.String, child: Schema.String, text: Schema.String, promptID: Schema.String, linked: Schema.Boolean,
       link: Schema.optional(Schema.Struct({

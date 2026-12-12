@@ -22,17 +22,31 @@ const receipt = {
 } as const
 const member = {
   type: "object", additionalProperties: false,
-  properties: { id, title: text, directory: text, updated: count, archived: bool, busy: bool, unread: bool,
+  properties: { id, parent: id, fork: bool, title: text, directory: text, updated: count, archived: bool, busy: bool, unread: bool,
     failed: bool, missing: bool, depth: count },
   required: ["id", "title", "directory", "updated", "archived", "busy", "unread", "failed", "missing", "depth"],
 } as const
+const session = { type: "object", properties: { sessionID: id }, required: ["sessionID"], additionalProperties: false } as const
 export const Side = Rpc.define({
   id: "jello.side",
   methods: {
     link: { input: link, output: link },
     accept: { input: receipt, output: receipt },
+    neighbors: {
+      input: session,
+      output: {
+        type: "object", properties: { sessionID: id, projectID: id, parent: member, link,
+          children: { type: "array", items: member }, inbox: bool },
+        required: ["sessionID", "projectID", "children", "inbox"], additionalProperties: false,
+      },
+    },
+    sessions: {
+      input: { type: "object", properties: { cursor: text }, additionalProperties: false },
+      output: { type: "object", properties: { rows: { type: "array", items: member }, next: text },
+        required: ["rows"], additionalProperties: false },
+    },
     family: {
-      input: { type: "object", properties: { sessionID: id }, required: ["sessionID"], additionalProperties: false },
+      input: session,
       output: {
         type: "object", properties: { members: { type: "array", items: member }, link, latest: receipt },
         required: ["members"], additionalProperties: false,
@@ -52,5 +66,7 @@ export const Side = Rpc.define({
       },
     },
   },
-  events: {},
+  events: {
+    changed: { schema: { type: "object", properties: { child: id, parent: id }, required: ["child", "parent"], additionalProperties: false } },
+  },
 })

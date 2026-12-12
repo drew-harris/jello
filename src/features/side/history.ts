@@ -38,16 +38,11 @@ async function* visible(client: Client, session: SessionInfo, signal?: AbortSign
   if (revert) throw new Error("Side chat undo history changed. Refresh and try again.")
 }
 
-// Forking rewrites every copied ID. Save the child's actual tail, even if
-// it's an idle marker or another record that isn't itself relay content.
+// Forking rewrites every copied ID. Only the actual tail matters, even if
+// it's an idle marker. Don't fetch the inherited transcript just to count it.
 export async function inspectBoundary(client: Client, session: SessionInfo, signal?: AbortSignal) {
-  let id = ""
-  let count = 0
-  for await (const message of visible(client, session, signal)) {
-    if (!count) id = message.id
-    count++
-  }
-  return { id, count }
+  for await (const message of visible(client, session, signal, 1)) return message.id
+  return ""
 }
 
 function completed(message: SessionMessageInfo) {

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import type { Plugin } from "@opencode/plugin"
-import { familyTree, inboxPageSize, receiptID, running, type Family, type InboxReply, type InboxRequest,
-  type Link, type Member, type Receipt } from "./model.ts"
+import { familyTree, inboxPageSize, member, receiptID, running, type Family, type InboxReply, type InboxRequest,
+  type Link, type Member, type Neighbors, type Receipt, type SessionsPage } from "./model.ts"
 import { Side } from "./rpc.ts"
 
 // Receipts are the cursor journal. One plugin-storage write accepts an interval
@@ -48,6 +48,21 @@ export function sideStore(ctx: Pick<Plugin.Context, "session" | "storage" | "loc
     const info = await ctx.session.get({ sessionID }, { signal })
     if (info.projectID !== project || info.id !== sessionID) throw new Error("Session is outside this project.")
     return info
+  }
+  async function members(tree: { id: string; depth: number }[], parents: Map<string, string>,
+    current: Awaited<ReturnType<typeof session>>, signal?: AbortSignal) {
+    const result: Member[] = []
+    for (let i = 0; i < tree.length; i += 8) {
+      signal?.throwIfAborted()
+      result.push(...await Promise.all(tree.slice(i, i + 8).map(async ({ id, depth }) => {
+        const s = id === current.id ? current : await session(id, signal).catch(() => undefined)
+        const row = member(id, s, parents.get(id), depth)
+        if (id === current.id) row.unread = false
+        return row
+      })))
+    }
+    signal?.throwIfAborted()
+    return result
   }
   const legacyTips = new Map<string, string[]>()
   async function latest(link: Link, signal?: AbortSignal) {
@@ -100,24 +115,41 @@ export function sideStore(ctx: Pick<Plugin.Context, "session" | "storage" | "loc
         return link
       })
     },
-    async family(current: string, signal?: AbortSignal): Promise<Family> {
-      const info = await session(current, signal)
-      const all = await scan<Link>(links, signal)
+    // One read for the routed composer's immediate relatives. No transcript,
+    // receipt, or full-family hydration. The order key is only an inbox hint.
+    async neighbors(current: string, signal?: AbortSignal): Promise<Neighbors> {
+      const [info, all] = await Promise.all([session(current, signal), scan<Link>(links, signal)])
       const link = all.find(l => l.child === current)
-      const members: Member[] = []
-      const tree = familyTree(current, all)
-      for (let i = 0; i < tree.length; i += 8) {
-        signal?.throwIfAborted()
-        members.push(...await Promise.all(tree.slice(i, i + 8).map(async ({ id, depth }) => {
-          const s = id === current ? info : await session(id, signal).catch(() => undefined)
-          return { id, depth, title: s?.title || (s ? "Untitled" : "Unavailable"), directory: s?.location.directory ?? "",
-            updated: s?.time.updated ?? 0, busy: !!s && running(s), archived: !!s?.time.archived, missing: !s,
-            unread: !!s?.time.idle && s.time.idle > (s.time.viewed ?? 0) && current !== id, failed: s?.outcome === "failed" }
-        })))
-      }
-      const last = link && await latest(link, signal)
+      const tree = all.filter(l => l.parent === current).map(l => ({ id: l.child, depth: 1 }))
+      if (link) tree.unshift({ id: link.parent, depth: 0 })
+      const [rows, hint] = await Promise.all([
+        members(tree, new Map(all.map(l => [l.child, l.parent])), info, signal),
+        tree.length > (link ? 1 : 0) && ctx.storage.scan({ prefix: order(current), limit: 1 }),
+      ])
+      return { sessionID: current, projectID: project, ...(link ? { parent: rows.shift(), link } : {}),
+        children: rows, inbox: !!hint && hint.entries.length > 0 }
+    },
+    async sessions(cursor?: string, signal?: AbortSignal): Promise<SessionsPage> {
+      const [page, all] = await Promise.all([
+        ctx.session.list(cursor ? { cursor, limit: 100 } :
+          { project, parentID: null, archived: false, order: "desc", limit: 100 }, { signal }),
+        scan<Link>(links, signal),
+      ])
       signal?.throwIfAborted()
-      return { members, ...(link ? { link } : {}), ...(last ? { latest: last } : {}) }
+      const parents = new Map(all.map(l => [l.child, l.parent]))
+      const rows = page.data.filter(s => s.projectID === project && !s.parentID && !s.time.archived)
+        .map(s => member(s.id, s, parents.get(s.id)))
+      return { rows, ...(page.cursor.next && page.data.length ? { next: page.cursor.next } : {}) }
+    },
+    async family(current: string, signal?: AbortSignal): Promise<Family> {
+      const [info, all] = await Promise.all([session(current, signal), scan<Link>(links, signal)])
+      const link = all.find(l => l.child === current)
+      const [rows, last] = await Promise.all([
+        members(familyTree(current, all), new Map(all.map(l => [l.child, l.parent])), info, signal),
+        link && latest(link, signal),
+      ])
+      signal?.throwIfAborted()
+      return { members: rows, ...(link ? { link } : {}), ...(last ? { latest: last } : {}) }
     },
     async inbox({ sessionID, after, known }: InboxRequest, signal?: AbortSignal): Promise<InboxReply> {
       await session(sessionID, signal)
@@ -166,10 +198,20 @@ export function sideStore(ctx: Pick<Plugin.Context, "session" | "storage" | "loc
 
 export async function setupSide(ctx: Plugin.Context) {
   const store = sideStore(ctx)
-  await ctx.rpc.register(Side, {
+  const registration = await ctx.rpc.register(Side, {
+    neighbors: (input, context) => store.neighbors((input as { sessionID: string }).sessionID, context.signal),
+    sessions: (input, context) => store.sessions((input as { cursor?: string }).cursor, context.signal),
     family: (input, context) => store.family((input as { sessionID: string }).sessionID, context.signal),
     inbox: (input, context) => store.inbox(input as InboxRequest, context.signal),
-    link: input => store.link(input as Link),
-    accept: input => store.accept(input as Receipt),
+    async link(input) {
+      const saved = await store.link(input as Link)
+      await registration.events.emit("changed", { child: saved.child, parent: saved.parent }).catch(() => {})
+      return saved
+    },
+    async accept(input) {
+      const saved = await store.accept(input as Receipt)
+      await registration.events.emit("changed", { child: saved.source, parent: saved.parent }).catch(() => {})
+      return saved
+    },
   })
 }

@@ -29,52 +29,100 @@ export async function inboxFor({ client, directory, id, signal }: Source, after?
   return previous
 }
 
+export function sideTitle(text: string, parentTitle?: string) {
+  const question = text.trim().split(/[\r\n\u2028\u2029]/, 1)[0].trim()
+  const title = question || `Side chat · ${parentTitle?.trim() || "Untitled"}`
+  const chars = Array.from(title.replace(/\s+/g, " "))
+  return chars.length <= 64 ? chars.join("") : chars.slice(0, 63).join("").trimEnd() + "…"
+}
+
 export async function startSide(source: Source, input: {
   text: string; promptID: string; freshParent?: string
   created(child: SessionInfo): void
   beforeLink?(link: Link): void
   linked(link: Link): void
+  renameFailed?(error: unknown): void
+  ready?(child: SessionInfo): void
 }) {
   const { client, signal, directory, id } = source
   const origin = await client.session.get({ sessionID: id }, { signal })
   if (origin.location.directory !== directory || origin.parentID || origin.time.archived) throw new Error("Source session moved or unavailable.")
   const parent = input.freshParent ?? id
-  const fresh = !!input.freshParent
-  if (fresh && (await familyFor(source)).link?.parent !== parent) throw new Error("Family changed. Refresh first.")
+  const sibling = input.freshParent ? await familyFor(source) : undefined
+  if (sibling && (sibling.link?.parent !== parent || !sibling.members.some(m => m.id === parent && !m.missing && !m.archived)))
+    throw new Error("Parent unavailable. Refresh first.")
+  const title = sideTitle(input.text, sibling ? sibling.members.find(m => m.id === parent)?.title : origin.title)
   signal.throwIfAborted()
-  const child = fresh ? await client.session.create({
-    title: `Side · ${origin.title ?? "Untitled"}`, location: { directory },
+  let fresh = !!input.freshParent
+  const create = () => client.session.create({
+    title, location: { directory },
     agent: origin.agent, model: origin.model, permissions: origin.permissions,
-  }, { signal }) : await client.session.fork({ sessionID: id, ...(origin.revert ? { before: origin.revert.messageID } : {}) }, { signal })
+  }, { signal })
+  const child = fresh ? await create() : await client.session.fork({ sessionID: id, before: origin.revert?.messageID }, { signal })
     .catch((error: unknown) => {
-      if (error && typeof error === "object" && "kind" in error && error.kind === "empty_session")
-        throw new Error("OpenCode can’t fork an empty chat. Send a message in this chat first, then retry Fork side chat.", { cause: error })
-      throw error
+      // An explicit empty_session is the one refusal where a new session
+      // preserves all visible history. Never retry an ambiguous fork failure.
+      if (!error || typeof error !== "object" || !("kind" in error) || error.kind !== "empty_session") throw error
+      signal.throwIfAborted()
+      fresh = true
+      return create()
     })
   input.created(child)
   if (child.parentID || child.projectID !== origin.projectID || child.location.directory !== directory
     || (!fresh && child.fork?.sessionID !== id)) throw new Error("Unexpected fork location or origin. Open the new session to inspect it.")
   // Fork projection regenerates IDs. Observe the child before opening it or
   // submitting anything, never infer this boundary from the parent.
-  const boundary = fresh ? { id: "", count: 0 } : await inspectBoundary(client, child, signal)
-  const link = { child: child.id, parent, boundary: boundary.id, count: boundary.count, fresh }
+  const [boundary, renamed] = fresh ? ["", true] as const : await Promise.all([
+    inspectBoundary(client, child, signal),
+    client.session.update({ sessionID: child.id, title }, { signal }).then(() => true, error => {
+      if (!signal.aborted) input.renameFailed?.(error)
+      return false
+    }),
+  ])
+  signal.throwIfAborted()
+  // Preserve the v1 wire shape. A nonempty boundary with count=0 means uncounted.
+  const link = { child: child.id, parent, boundary, count: 0, fresh }
   input.beforeLink?.(link)
   await registerSide(source, link)
   input.linked(link)
-  if (input.text) await sendInitial(source, child.id, input.promptID, input.text)
-  return child
+  const named = renamed ? { ...child, title } : child
+  const ready = () => input.ready?.(named)
+  if (input.text) await submitInitial(source, child.id, input.promptID, input.text, ready)
+  else ready()
+  return named
 }
 
 export async function registerSide({ client, directory, signal }: Source, link: Link) {
   await client.rpc(Side).link(link, { location: { directory }, signal })
 }
 
-export async function sendInitial({ client, signal, directory }: Source, sessionID: string, id: string, text: string) {
+export async function retryInitial(source: Source, sessionID: string, id: string, text: string) {
+  const { client, signal } = source
+  signal.throwIfAborted()
+  // Recovery after a lost response: submitting an already known ID can still
+  // wake the runner. Check the inbox first, then the projected transcript so
+  // a promotion in between the reads is covered.
+  const entries = await client.session.inbox.list({ sessionID }, { signal })
+  if (entries.some(item => item.id === id && item.type === "user")) return
+  try {
+    const message = await client.session.message.get({ sessionID, messageID: id }, { signal })
+    if (message.type === "user") return
+    throw new Error("The original prompt ID is in use. Inspect the side chat before resending.")
+  } catch (error) {
+    if (!error || typeof error !== "object" || !("_tag" in error) || error._tag !== "MessageNotFoundError") throw error
+  }
+  await submitInitial(source, sessionID, id, text)
+}
+
+async function submitInitial({ client, signal, directory }: Source, sessionID: string, id: string, text: string, dispatched?: () => void) {
   signal.throwIfAborted()
   const child = await client.session.get({ sessionID }, { signal })
-  if (child.time.archived || child.location.directory !== directory || child.revert)
+  if (child.parentID || child.time.archived || child.location.directory !== directory || child.revert)
     throw new Error("Side chat moved, archived or has an undo staged. Inspect it before sending.")
-  await client.session.prompt({ sessionID, id, text }, { signal })
+  signal.throwIfAborted()
+  const accepted = client.session.prompt({ sessionID, id, text }, { signal })
+  dispatched?.()
+  await accepted
 }
 
 async function idle(client: OpenCodeClient, sessionID: string, signal: AbortSignal) {

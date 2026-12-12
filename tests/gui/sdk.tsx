@@ -7,6 +7,8 @@ export const Store = { session: () => ({}), global: () => ({}) }
 export const CodeBlock = "code-block"
 export const Style = "style"
 export const Command = "command"
+export const ComposerPill = "composer-pill"
+export const Slot = "slot"
 export const MenuItem = "menu"
 export const Panel = "panel"
 export const visits: unknown[] = []
@@ -16,7 +18,7 @@ const [stack, set] = createSignal({ directory: "/repo", selected: "", collapsed:
 
 // Minimal host adapter for real-browser component smoke tests. Production builds
 // continue using the app-provided SDK and its real UI components.
-const ctx = {
+export const testHost = {
   dialogs: { active: () => false },
   appearance: { mode: () => "light" as const, font: () => "monospace" },
   stores: { jjDiff: { value: { layout: "unified", wrap: true } }, jjStack: () => ({ get value() { return stack() }, set }) },
@@ -34,4 +36,4 @@ const ctx = {
     },
   },
 }
-export const usePlugin = () => ctx
+export const usePlugin = () => testHost

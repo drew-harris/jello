@@ -76,3 +76,28 @@ writes exist only in this page. Check:
   Diff** records the file and Change. The session card records a session visit.
 - `window.cardsTest.calls` has no `quote:45` before expanding `run`. Expand
   it and check the highlighted line 48, then collapse it.
+
+## Side chats
+
+Open <http://127.0.0.1:5180/side.html>. The page registers the production
+Side GUI against an in-memory desktop adapter. No real session is accessed.
+
+- With the panel closed, there are eight child buttons and **+2 more**.
+  `sideTest.change("q10", {status:"running"})` then
+  `sideTest.change("q10", {status:"idle", outcome:"failed"})` changes the
+  icon state without another read. `sideTest.log` initially has only a
+  neighbors request, no history, project list or inbox reads.
+- Open overflow. **Nested** is under **Question 10**; **Ordinary fork** is
+  a root. Click Nested, then Back twice. Toggle the panel with `/sessions`.
+- Click **Side chat** to open directly. Back in **Parent**, run
+  `sideTest.flags.slow = true; void sideTest.run("side", "Why?\nDetails")`.
+  Navigate elsewhere, then `sideTest.flags.finishFork(); sideTest.flags.slow = false`.
+  Check the logged background open, child-only question, and `sideTest.draft.get("root")`.
+- In **Why?**, Relay to parent. Return, open **Relay inbox** and attach twice.
+  Check the draft's chips. Clear them to simulate discard and attach again.
+  Add a subsequent message via `sideTest.history.get(sideTest.current().id).push({type:"user",id:"next",text:"New work"})`
+  in the child. Set `sideTest.flags.failArchive = true` and Relay & archive.
+  The receipt should contain only new work; the failure should leave the child open.
+- `failLink` and `failPrompt` simulate registration failure and lost prompt
+  acknowledgement. Reset the flag and retry in the original session's recovery
+  view. Check the log for a single fork and a single send per question.

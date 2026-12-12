@@ -1,11 +1,13 @@
 import { usePlugin } from "@opencode/plugin/gui"
-import { createSignal } from "solid-js"
+import { createSignal, For } from "solid-js"
 import { version } from "../../package.json"
 import { DIFF_FONT_SIZE_MAX, DIFF_FONT_SIZE_MIN, normalizeDiffFontSize, type definition } from "./definition"
 
 export function SettingsView(_props: { readonly highlight?: string }) {
   const ctx = usePlugin<typeof definition>()
   const diff = ctx.stores.jjDiff
+  const pills = ctx.stores.sidePills
+  const ui = ctx.ui
   const [fontSizeInput, setFontSizeInput] = createSignal(String(normalizeDiffFontSize(diff.value.fontSize)))
   const saveFontSize = () => {
     const input = fontSizeInput().trim()
@@ -33,6 +35,14 @@ export function SettingsView(_props: { readonly highlight?: string }) {
             onKeyDown={(event) => { if (event.key === "Enter") saveFontSize() }} />
           <span aria-hidden="true">px</span>
         </div>
+      </div>
+      <div class="jello-settings-field" id="side-pills" data-highlight={_props.highlight === "side-pills" || undefined}>
+        <strong>Side chat pills</strong>
+        <For each={[["create", "New side chat"], ["back", "Back to parent"], ["children", "Direct children"],
+          ["relay", "Relay and inbox"]] as const}>{([key, label]) =>
+          <ui.Switch label={label} checked={pills.value[key]} onChange={checked => pills.update(draft => { draft[key] = checked })} />}
+        </For>
+        <p>Use /side to start a chat and /sessions to browse the project.</p>
       </div>
       <p class="jello-settings-version">Jello v{version}</p>
     </div>

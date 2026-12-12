@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"><title>Jello side chat smoke test</title>
+    <style>
+      body { --border-base: #ccc; --surface-base: white; --text-weak: #657184; --text-interactive-base: #284ecf;
+        --surface-base-active: #dae9ff; --text-warning-base: #b07300; --text-success-base: #188038; --text-diff-delete-base: #bb2233;
+        max-width: 900px; margin: 20px auto; font: 14px system-ui; }
+      button { cursor: pointer; font: inherit; }
+      aside { width: 320px; height: 480px; border: 1px solid #ccc; }
+      [data-tone=warning] { color: #b07300; } [data-tone=danger] { color: #bb2233; }
+      [data-tone=success] { color: #188038; }
+    </style>
+  </head>
+  <body><div id="app"></div><script type="module" src="/side.jsx"></script></body>
+</html>

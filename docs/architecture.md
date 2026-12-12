@@ -118,18 +118,34 @@ and session. Divergent versions use exact commits.
 Only the mounted session's public client exposes native fork and paginated
 message reads. `side/actions.ts` captures that client and session before
 awaiting; visit/directory checks guard focus and composer actions. The native
-fork gets an independent timeline. `side/history.ts` captures the **child**
-message boundary after ID remapping, respects staged undo, and follows opaque
-server cursors in sequence order. Initial slash text, a stable submission ID
-and the captured boundary are recoverable through the original session store.
-No attempt is made to infer a relationship from titles or unrelated forks.
+fork gets an independent timeline. A staged undo supplies `before` to fork.
+Only an explicit `empty_session` refusal falls back to an independent session
+with the source agent, model, permissions and directory. `side/history.ts`
+captures the **child** tail after ID remapping in one descending, one-row
+read, concurrent with naming. The v1 `count` is zero for uncounted histories
+with a boundary; old positive counts still render. Register before opening
+the tab or sending the initial prompt. Open at dispatch, without waiting for
+admission. Store slash text, the stable prompt ID and the link in the original
+session's recovery store. On retry, check pending then projected IDs before
+resubmitting. Relay follows opaque cursors in sequence order and accounts for
+undo even when it spans pages.
+
+`side/navigation.ts` observes only the routed session's immediate neighbors.
+The `neighbors` RPC reads explicit project links, immediate session metadata
+and at most one inbox index hint. The client merges reactive host session
+state with this snapshot, seeds Back after link success, and listens for
+link/receipt changes, terminal events and reconnects. A one-minute fallback
+refresh covers missed events. No background child message reads are needed.
+The Sessions view pages 100 non-archived native roots at a time and merges
+the whole current family, including missing and archived relatives. A native
+fork without a registered Jello parent stays a separate root.
 
 `side/server.ts` stores links and an append-only receipt journal by project
 in plugin storage. Acceptance is serialized per source. An interval's receipt
 is also its cursor advancement: tip and reverse-time index hints are checked
 against committed receipts. Duplicate and lost-ack retries return the accepted
 interval. The parent reads eight receipts per page; unchanged pages validate
-index keys without transferring bodies. Polling occurs only in visible panels.
+index keys without transferring bodies. Only a visible inbox polls for receipts.
 The storage API has no distributed compare-and-swap.
 
 Only a deliberate relay builds a digest or requests stateless compaction.
@@ -137,7 +153,8 @@ Delivery is a composer quote with a stable comment ID, attached by the user
 in the parent. The public prompt hook runs before durable admission, and a
 synthetic message can enter a running turn. Neither can guarantee one-time
 delivery to the *next* prompt. Attachment does not consume a receipt, and
-archiving is a separate operation after acceptance.
+archiving is a separate operation after acceptance. See [the host investigation](side-chats.md)
+for the navigation and prompt-delivery boundaries and Desktop smoke steps.
 
 ### Interactive chat references
 

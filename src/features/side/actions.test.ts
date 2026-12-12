@@ -3,9 +3,9 @@ import { test } from "node:test"
 import type { Plugin, StorageScanOptions } from "@opencode/plugin"
 import type { OpenCodeClient, SessionInfo, SessionMessageInfo } from "@opencode/client"
 import type { SessionScreen } from "@opencode/plugin/gui"
-import { archive, attachRelay, familyFor, inboxFor, registerSide, relay, sameVisit, sendInitial, startSide } from "./actions"
+import { archive, attachRelay, familyFor, inboxFor, registerSide, relay, retryInitial, sameVisit, sideTitle, startSide } from "./actions"
 import { sideStore } from "./server"
-import { inboxPageSize, receiptID, type InboxRequest, type Link, type Receipt } from "./model"
+import { inboxPageSize, inheritance, receiptID, sessionTree, type InboxRequest, type Link, type Receipt } from "./model"
 
 function fixture() {
   const data = new Map<string, unknown>()
@@ -21,6 +21,7 @@ function fixture() {
     return s
   }
   const parent = create("ses_root")
+  parent.title = "Explore caching"
   parent.time.busy = 10
   parent.revert = { messageID: "msg_undo" }
   function message(id: string, text: string, key = "msg_" + crypto.randomUUID()) {
@@ -29,6 +30,7 @@ function fixture() {
   message(parent.id, "inherited")
   message(parent.id, "undone", "msg_undo")
   const session = {
+    list: async () => ({ data: [...sessions.values()], cursor: {} }),
     get: async ({ sessionID }: { sessionID: string }) => {
       const s = sessions.get(sessionID)
       if (!s) throw new Error("deleted")
@@ -36,7 +38,12 @@ function fixture() {
     },
     active: async () => ({ [parent.id]: { type: "running" } }),
     inbox: { list: async () => faults.queued ? [{ type: "user" }] : [] },
-    create: async () => create("ses_fresh"),
+    message: { get: async ({ sessionID, messageID }: { sessionID: string; messageID: string }) => {
+      const found = history.get(sessionID)!.find(m => m.id === messageID)
+      if (!found) throw { _tag: "MessageNotFoundError" }
+      return found
+    } },
+    create: async ({ title }: { title?: string }) => Object.assign(create("ses_fresh"), { title }),
     fork: async ({ sessionID, before }: { sessionID: string; before?: string }) => {
       const s = create("ses_" + sessions.size)
       const source = history.get(sessionID)!
@@ -53,7 +60,8 @@ function fixture() {
       message(sessionID, text, id)
       if (faults.prompt) throw new Error("unconfirmed")
     },
-    update: async ({ sessionID }: { sessionID: string }) => {
+    update: async ({ sessionID, title }: { sessionID: string; title?: string }) => {
+      if (title) { sessions.get(sessionID)!.title = title; return }
       if (faults.archive) throw new Error("archive failed")
       sessions.get(sessionID)!.time.archived = 10
     },
@@ -89,16 +97,82 @@ function fixture() {
   const request = (id: string) => ({ client, id, directory: "/work", signal: new AbortController().signal })
   const fork = (id: string, text: string, freshParent?: string) => startSide(request(id),
     { text, promptID: `msg_${text}`, freshParent, created() {}, linked() {} })
-  return { parent, fork, request, sent, session, sessions, message, faults, data, reads,
+  return { parent, fork, request, sent, session, sessions, create, message, faults, data, reads,
     get store() { return store }, reload: () => { store = sideStore(context) } }
 }
 
-test("a host refusal to fork an empty session explains how to retry without creating a blank chat", async () => {
+test("only a definite empty_session refusal falls back to a linked independent child", async () => {
   const f = fixture()
-  f.session.fork = async () => { throw { _tag: "InvalidRequestError", kind: "empty_session", message: "Invalid request" } }
-  await assert.rejects(f.fork(f.parent.id, "diagnose"), /Send a message in this chat first/)
+  f.session.fork = async () => { throw new Error("ambiguous disconnect") }
+  await assert.rejects(f.fork(f.parent.id, "diagnose"), /disconnect/)
   assert.equal(f.sessions.size, 1)
-  assert.deepEqual(f.sent, [])
+  f.session.fork = async () => { throw { _tag: "InvalidRequestError", kind: "empty_session", message: "Invalid request" } }
+  const child = await f.fork(f.parent.id, "diagnose\nsecond line")
+  assert.equal(child.title, "diagnose")
+  assert.deepEqual(f.sent, [child.id])
+  assert.deepEqual((await f.store.family(child.id)).link,
+    { child: child.id, parent: f.parent.id, boundary: "", count: 0, fresh: true })
+  assert.match((await relay(f.request(child.id), async () => true))!.summary, /diagnose.*second line/s)
+})
+
+test("contextual names, first prompt and navigation all follow the remapped boundary", async () => {
+  const f = fixture()
+  assert.equal(sideTitle("   \n  explain this  \nnot this"), "explain this")
+  assert.equal(sideTitle("🧪".repeat(70)), "🧪".repeat(63) + "…")
+  const blank = await f.fork(f.parent.id, "")
+  assert.equal(blank.title, "Side chat · Explore caching")
+  assert.equal(f.sent.length, 0)
+  const order: string[] = []
+  const child = await startSide(f.request(f.parent.id), {
+    promptID: "msg_first", text: "Explain the issue\nand test it",
+    created() { order.push("created") },
+    linked(link) {
+      assert.ok(link.boundary)
+      assert.equal(inheritance(link), "Inherited settled history")
+      order.push("linked")
+    },
+    ready(child) {
+      assert.deepEqual(f.sent, [child.id])
+      order.push("open")
+      f.message(child.id, "follow-up")
+    },
+  })
+  assert.equal(f.sessions.get(child.id)?.title, "Explain the issue")
+  assert.deepEqual(order, ["created", "linked", "open"])
+  const result = await relay(f.request(child.id), async () => true)
+  assert.match(result!.summary, /Explain the issue.*and test it.*follow-up/s)
+  assert.doesNotMatch(result!.summary, /inherited|undone/)
+})
+
+test("cold navigation uses exact durable direct links, with no transcript or receipt bodies", async () => {
+  const f = fixture()
+  const children = await Promise.all(Array.from({ length: 10 }, (_, i) => f.fork(f.parent.id, `question ${i}`)))
+  const first = children[0]
+  const nested = await f.fork(first.id, "follow up")
+  const ordinary = await f.session.fork({ sessionID: first.id })
+  ordinary.title = "Side chat · Explore caching"
+  f.create("subagent").parentID = f.parent.id
+  f.create("other").projectID = "other"
+  await relay(f.request(first.id), async () => true)
+  f.reload()
+  f.reads.length = 0
+  const neighbors = await f.store.neighbors(f.parent.id)
+  assert.equal(neighbors.inbox, true)
+  assert.deepEqual(neighbors.children.map(m => m.id).sort(), children.map(m => m.id).sort())
+  assert.deepEqual((await f.store.neighbors(first.id)).children.map(m => m.id), [nested.id])
+  assert.equal((await f.store.neighbors(nested.id)).parent?.id, first.id)
+  assert.equal((await f.store.neighbors(ordinary.id)).parent, undefined)
+  assert.ok(!f.reads.some(key => key.includes("/inbox/") || key.includes("/tip/")))
+  const project = await f.store.sessions()
+  const tree = sessionTree(project.rows, [])
+  assert.equal(tree.length, 13)
+  assert.equal(tree.find(m => m.id === nested.id)?.depth, 2)
+  assert.equal(tree.find(m => m.id === ordinary.id)?.depth, 0)
+  f.sessions.delete(f.parent.id)
+  assert.equal((await f.store.neighbors(first.id)).parent?.missing, true)
+  const orphaned = sessionTree((await f.store.sessions()).rows, [])
+  assert.equal(orphaned.find(m => m.id === first.id)?.depth, 0)
+  assert.equal(orphaned.find(m => m.id === nested.id)?.depth, 1)
 })
 
 test("a failed registration retains the original boundary even if the child is used before retry", async () => {
@@ -139,13 +213,33 @@ test("busy, reverted parent; routing changed and admission failed after native f
   await assert.rejects(start, /unconfirmed/)
   assert.equal(sameVisit(visit, switched), false)
   const family = await familyFor(f.request("ses_1"))
-  assert.equal(family.link?.count, 1)
+  assert.ok(family.link?.boundary)
   assert.notEqual(family.link?.boundary, "msg_undo")
   f.faults.prompt = false
-  await sendInitial(f.request(f.parent.id), "ses_1", "msg_diagnose", "diagnose")
+  f.session.prompt = async () => { throw new Error("retry would wake a delivered session") }
+  await retryInitial(f.request(f.parent.id), "ses_1", "msg_diagnose", "diagnose")
   assert.deepEqual(f.sent, ["ses_1"])
   assert.ok(f.parent.time.busy)
   assert.deepEqual(f.parent.revert, { messageID: "msg_undo" })
+})
+
+test("a staged undo across the last receipt requires explicit replay and never includes the undone suffix", async () => {
+  const f = fixture()
+  const child = await f.fork(f.parent.id, "keep")
+  f.message(child.id, "undo this", "msg_undo_child")
+  const source = f.request(child.id)
+  const first = await relay(source, async () => true)
+  f.sessions.get(child.id)!.revert = { messageID: "msg_undo_child" }
+  f.message(child.id, "hidden suffix")
+  assert.equal(await relay(source, async () => false), undefined)
+  assert.equal((await familyFor(source)).latest?.id, first?.id)
+  const replayed = await relay(source, async warning => {
+    assert.match(warning, /overlap/)
+    return true
+  })
+  assert.equal(replayed?.previous, first?.id)
+  assert.match(replayed!.summary, /keep/)
+  assert.doesNotMatch(replayed!.summary, /undo this|hidden suffix|inherited/)
 })
 
 test("nested incremental handoff, duplicate acceptance, lost acknowledgement, reload, manual draft and archive failure", async () => {
@@ -181,6 +275,10 @@ test("nested incremental handoff, duplicate acceptance, lost acknowledgement, re
   assert.equal(attachRelay(composer, nested.id, first), false)
   attachRelay(composer, f.parent.id, first)
   attachRelay(composer, f.parent.id, first)
+  assert.deepEqual([...draft.values()], [first.summary])
+  draft.clear()
+  const restored = await inboxFor(f.request(f.parent.id))
+  attachRelay(composer, f.parent.id, restored.receipts.find(r => r.id === first.id)!)
   assert.deepEqual([...draft.values()], [first.summary])
   assert.deepEqual(f.sent, [child.id, nested.id])
   await assert.rejects(archive(source, [f.parent.id, child.id]), /running work/)
