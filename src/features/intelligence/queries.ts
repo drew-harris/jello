@@ -1,4 +1,5 @@
-import { navigationKinds, type NavigationKind } from "./rpc"
+export const navigationKinds = ["definition", "references", "typeDefinition", "implementation"] as const
+export type NavigationKind = typeof navigationKinds[number]
 
 // One catalog drives the file toolbar and context menu. New location queries
 // share the same result list, document loader, cancellation and navigation.

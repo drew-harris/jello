@@ -16,7 +16,8 @@ export const definition = Plugin.define({
   stores: {
     sidePills: Store.global(Schema.Struct({
       create: Schema.Boolean, back: Schema.Boolean, children: Schema.Boolean, relay: Schema.Boolean,
-    }), { create: true, back: true, children: true, relay: true }),
+      hideInSidebar: Schema.optional(Schema.Boolean),
+    }), { create: true, back: true, children: true, relay: true, hideInSidebar: true }),
     sideRecovery: Store.session(Schema.Struct({
       directory: Schema.String, child: Schema.String, text: Schema.String, promptID: Schema.String, linked: Schema.Boolean,
       link: Schema.optional(Schema.Struct({

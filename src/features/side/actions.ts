@@ -1,11 +1,22 @@
-import type { OpenCodeClient, SessionInfo } from "@opencode/client"
+import type { OpenCodeClient, RpcClient, SessionInfo } from "@opencode/client"
 import type { SessionScreen } from "@opencode/plugin/gui"
 import { Side } from "./rpc"
 import { CursorError, inspectBoundary, since } from "./history"
 import { digest } from "./digest"
 import { receiptID, relayBlock, running, type Family, type InboxPage, type InboxReply, type Link, type Receipt } from "./model"
 
-export type Source = { client: OpenCodeClient; id: string; directory: string; signal: AbortSignal }
+// Both the generated client and the native window transport implement these operations.
+type SessionAPI = OpenCodeClient["session"]
+export interface SideClient {
+  session: Pick<SessionAPI, "get" | "create" | "fork" | "update" | "prompt" | "active"> & {
+    inbox: Pick<SessionAPI["inbox"], "list">
+    message: Pick<SessionAPI["message"], "get">
+  }
+  message: Pick<OpenCodeClient["message"], "list">
+  experimental: { generate: Pick<OpenCodeClient["experimental"]["generate"], "text"> }
+  rpc(contract: typeof Side): Pick<RpcClient<typeof Side>, "family" | "inbox" | "link" | "accept" | "dismiss" | "clearInbox">
+}
+export type Source = { client: SideClient; id: string; directory: string; signal: AbortSignal }
 export function sameVisit(origin: { visit: object; directory: string }, current?: { visit: object; directory: string }) {
   return origin.visit === current?.visit && origin.directory === current.directory
 }
@@ -125,7 +136,7 @@ async function submitInitial({ client, signal, directory }: Source, sessionID: s
   await accepted
 }
 
-async function idle(client: OpenCodeClient, sessionID: string, signal: AbortSignal) {
+async function idle(client: SideClient, sessionID: string, signal: AbortSignal) {
   const [info, active, queued] = await Promise.all([
     client.session.get({ sessionID }, { signal }), client.session.active({ signal }),
     client.session.inbox.list({ sessionID }, { signal }),

@@ -1,11 +1,34 @@
 # Side chats on OpenCode Desktop
 
-## Which navigation can Jello control?
+## Native Desktop 2.6.6
 
-**Jello can group its own sessions, but cannot exclude them from the host's
-native lists through the public plugin API.** This applies even if the only
-target is the sidebar. Hiding a row in every discovery surface is a separate,
-broader requirement.
+The native window uses `Sessions.SetOwner` with `hideFromList` instead of
+injecting CSS. The host applies this to the sidebar session/tab lists.
+Settings → Jello can clear ownership and restore the rows. Inbox filtering
+is not guaranteed. The same neighbors RPC and server-side link journal feed
+the pills and Sessions panel. See [native controls](../README.md).
+
+## Electron navigation reference (2.5.1)
+
+**Jello visually hides matching vertical sidebar and native Inbox rows.** The public `Style`
+registry supplies CSS; the underlying session lists, shortcuts, counts and
+search still include those sessions. Disable **Hide side chats in the native
+sidebar and Inbox** under Settings → Jello to restore the rows.
+
+`side/sidebar.ts` matches the [vertical slot](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/app/src/shell/titlebar/tab-strip.tsx#L119-L140)
+containing an exact [server and session link](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/app/src/shell/routes/session.ts#L5-L7).
+The existing neighbors read returns the registered child IDs from its project
+link scan. Each window learns projects as you visit them and keeps the IDs
+until reload. Before the first visit, in unsupported navigation layouts, or if the host
+changes this markup, rows may remain visible. Horizontal tabs and Jello's
+own tree remain available. No session is archived, closed or renamed by the filter.
+
+Native [Inbox session cards](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/app/src/shell/titlebar/inbox.tsx#L360-L375)
+use a focus key instead of a link, including in Working. CSS cannot match its
+NUL separator directly, so Jello matches the server prefix and session ID suffix,
+excluding longer connected server keys that share the prefix. Draft cards and
+Jello's Relay inbox are separate. Hidden cards can still contribute to attention
+counts, including when a chat is waiting for input.
 
 The checkout started at `bad` (`0ccce90410c3b1bef2742944589e9ac13a481c2a`).
 Its only composer pill opened the Side Chats panel; starting a fork required
@@ -67,6 +90,9 @@ interactive sessions would require a public host capability.
   independent inbox item and can enter an existing run. Context hooks run
   repeatedly and their edits are transient. The 2.5.1 `composer.send` sends
   an attachment as a separate prompt.
+- **Dismiss** hides one receipt. **Clear inbox** dismisses every page of the
+  current session’s Relay inbox after confirmation. Both preserve attached
+  quotes and the saved cursor, so future relays include only new work.
 - **Saved** means a durable parent receipt and an advanced child cursor.
   **Attached** means a quote was requested for this draft. Neither means the
   model received it. A stable `commentID` deduplicates repeated attaches in

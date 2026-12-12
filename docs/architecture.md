@@ -1,5 +1,19 @@
 # Shared feature primitives
 
+The native window entry is `desktop/init.ts`. It uses Desktop's contract 1.22,
+with host modules supplied by the app. `desktop/host.ts` scopes cached reads by
+server, checkout, session and request. A timer only marks a read stale and
+invalidates its render; hidden panels do not start new polls. A refresh that
+arrives during a request discards the stale answer and schedules one more
+read. Native diff handles close on replacement, eviction or tab close.
+`desktop/transport.ts` adapts the host's server requests to the operations
+used by the shared side-chat actions. Native controls and installation are in
+the [README](../README.md).
+
+The GUI-specific Solid, DOM and Pierre notes below describe the Electron
+implementation retained for browser fixtures. The server and shared models
+are also used by the native window.
+
 Features still register ordinary server and GUI setup functions. There is no
 feature registry or generic Git/JJ layer. JJ owns its commands, revision identity,
 graph, query keys, patch caching, and mutation rules.

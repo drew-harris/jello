@@ -8,7 +8,7 @@ import { promisify } from "node:util"
 import type { OpenCodeClient } from "@opencode/client"
 import { highlights, parseCard } from "./model"
 import { cardDiff, references } from "./server"
-import { linkedSession } from "./queries"
+import { linkedSession } from "./session"
 
 test("only complete JSON references render and bounds are enforced", () => {
   const quote = JSON.stringify({ path: "a.ts", line: 3, highlight: ["1-3", 3, "2-6"] })

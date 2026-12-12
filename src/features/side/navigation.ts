@@ -45,7 +45,8 @@ export function state(row: Member) {
 // open tabs. The host owns the reactive execution state. Revalidate the
 // lightweight snapshot on reconnect, link/receipt changes and for uncached
 // sessions whose terminal event the host would otherwise not hydrate.
-export function createNavigation(queries: WindowQueries, active: () => MountedSession | undefined) {
+export function createNavigation(queries: WindowQueries, active: () => MountedSession | undefined,
+  recordLinks: (server: string, children: readonly string[]) => void) {
   const query = useQuery(() => {
     const s = active()
     const key = s ? nearbyKey(s) : ["jello.side", "inactive"]
@@ -68,6 +69,14 @@ export function createNavigation(queries: WindowQueries, active: () => MountedSe
     if (!s || !cached || cached.server !== s.server.id || cached.result.sessionID !== s.id || cached.directory !== s.directory
       || (s.project && s.project.id !== cached.result.projectID)) return
     return cached.result
+  })
+  createEffect(() => {
+    const s = active()
+    const data = snapshot()
+    if (!s || !data) return
+    // Seeded snapshots only know the new link. Older servers can still
+    // supply exact direct links without sending the project-wide ID list.
+    recordLinks(s.server.id, data.sideIDs ?? [data.link?.child ?? "", ...data.children.map(row => row.id)])
   })
   let disconnected: string | undefined
   createEffect(() => {

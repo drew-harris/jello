@@ -92,6 +92,9 @@ export function sideStore(ctx: Pick<Plugin.Context, "session" | "storage" | "loc
     return await ctx.storage.get(receiptKey(link.parent, link.child, last.to)) as Receipt
   }
   const writes = new Map<string, Promise<unknown>>()
+  // Serialize backfill, publication and removal per inbox. Only the order
+  // index is disposable; the journal and tips still drive incremental Relay.
+  const inboxWrite = <T>(parent: string, work: () => Promise<T>) => exclusive(`inbox:${parent}`, work)
   function exclusive<T>(child: string, work: () => Promise<T>) {
     const task = (writes.get(child) ?? Promise.resolve()).catch(() => {}).then(work)
     writes.set(child, task)
@@ -127,7 +130,7 @@ export function sideStore(ctx: Pick<Plugin.Context, "session" | "storage" | "loc
         tree.length > (link ? 1 : 0) && ctx.storage.scan({ prefix: order(current), limit: 1 }),
       ])
       return { sessionID: current, projectID: project, ...(link ? { parent: rows.shift(), link } : {}),
-        children: rows, inbox: !!hint && hint.entries.length > 0 }
+        sideIDs: all.map(l => l.child), children: rows, inbox: !!hint && hint.entries.length > 0 }
     },
     async sessions(cursor?: string, signal?: AbortSignal): Promise<SessionsPage> {
       const [page, all] = await Promise.all([
@@ -153,7 +156,7 @@ export function sideStore(ctx: Pick<Plugin.Context, "session" | "storage" | "loc
     },
     async inbox({ sessionID, after, known }: InboxRequest, signal?: AbortSignal): Promise<InboxReply> {
       await session(sessionID, signal)
-      await ensureIndex(sessionID, signal)
+      await inboxWrite(sessionID, () => ensureIndex(sessionID, signal))
       signal?.throwIfAborted()
       const page = await ctx.storage.scan({ prefix: order(sessionID), after, limit: inboxPageSize })
       signal?.throwIfAborted()
@@ -171,6 +174,30 @@ export function sideStore(ctx: Pick<Plugin.Context, "session" | "storage" | "loc
       // A hinted write may still commit, so never cache a partial page.
       return { receipts, ...(page.next ? { next: page.next } : {}), ...(receipts.length === rows.length ? { version } : {}) }
     },
+    async dismiss(parent: string, source: string, to: string) {
+      await session(parent)
+      return inboxWrite(parent, async () => {
+        await ensureIndex(parent)
+        const receipt = await ctx.storage.get(receiptKey(parent, source, to)) as Receipt | undefined
+        if (!receipt || receipt.parent !== parent) throw new Error("Relay unavailable. Refresh the inbox.")
+        await ctx.storage.remove(orderKey(receipt))
+        return true
+      })
+    },
+    async clearInbox(parent: string, signal?: AbortSignal) {
+      await session(parent, signal)
+      return inboxWrite(parent, async () => {
+        await ensureIndex(parent, signal)
+        let after: string | undefined
+        do {
+          signal?.throwIfAborted()
+          const page = await ctx.storage.scan({ prefix: order(parent), after, limit: 50 })
+          await Promise.all(page.entries.map(({ key }) => ctx.storage.remove(key)))
+          after = page.next
+        } while (after)
+        return true
+      })
+    },
     accept(receipt: Receipt) {
       const { source, parent, id, from, to } = receipt
       return exclusive(source, async () => {
@@ -180,16 +207,18 @@ export function sideStore(ctx: Pick<Plugin.Context, "session" | "storage" | "loc
         const key = receiptKey(parent, source, to)
         const saved = await ctx.storage.get(key) as Receipt | undefined
         if (saved?.id === id) return saved
-        await ensureIndex(parent)
         const [previous, child, target] = await Promise.all([latest(link), session(source), session(parent)])
         if (saved || (previous?.id ?? "") !== receipt.previous || (from !== link.boundary && previous?.to !== from))
           throw new Error("Relay cursor changed. Refresh before retrying.")
         if (child.time.archived || running(child) || target.time.archived) throw new Error("Session running or archived. Refresh and retry.")
         // Publish hints before the journal write. Readers verify the receipt
         // exists, so failed writes cannot advance the cursor or show a relay.
-        await index(receipt)
-        await ctx.storage.set(tipKey(source), previous ? [to, previous.to] : [to])
-        await ctx.storage.set(key, receipt)
+        await inboxWrite(parent, async () => {
+          await ensureIndex(parent)
+          await index(receipt)
+          await ctx.storage.set(tipKey(source), previous ? [to, previous.to] : [to])
+          await ctx.storage.set(key, receipt)
+        })
         return receipt
       })
     },
@@ -203,6 +232,18 @@ export async function setupSide(ctx: Plugin.Context) {
     sessions: (input, context) => store.sessions((input as { cursor?: string }).cursor, context.signal),
     family: (input, context) => store.family((input as { sessionID: string }).sessionID, context.signal),
     inbox: (input, context) => store.inbox(input as InboxRequest, context.signal),
+    async dismiss(input) {
+      const { sessionID, source, to } = input as { sessionID: string; source: string; to: string }
+      await store.dismiss(sessionID, source, to)
+      await registration.events.emit("changed", { parent: sessionID }).catch(() => {})
+      return true
+    },
+    async clearInbox(input, context) {
+      const { sessionID } = input as { sessionID: string }
+      await store.clearInbox(sessionID, context.signal)
+      await registration.events.emit("changed", { parent: sessionID }).catch(() => {})
+      return true
+    },
     async link(input) {
       const saved = await store.link(input as Link)
       await registration.events.emit("changed", { child: saved.child, parent: saved.parent }).catch(() => {})

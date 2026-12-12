@@ -43,6 +43,9 @@ export function SettingsView(_props: { readonly highlight?: string }) {
           <ui.Switch label={label} checked={pills.value[key]} onChange={checked => pills.update(draft => { draft[key] = checked })} />}
         </For>
         <p>Use /side to start a chat and /sessions to browse the project.</p>
+        <ui.Switch label="Hide side chats in the native sidebar and Inbox" checked={pills.value.hideInSidebar !== false}
+          description="Experimental CSS filter. Search, counts and keyboard navigation can still include side chats."
+          onChange={checked => pills.update(draft => { draft.hideInSidebar = checked })} />
       </div>
       <p class="jello-settings-version">Jello v{version}</p>
     </div>

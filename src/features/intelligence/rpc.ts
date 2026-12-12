@@ -1,8 +1,8 @@
 import { Rpc } from "@opencode/plugin/rpc"
+import { navigationKinds } from "./queries"
+export { navigationKinds, type NavigationKind } from "./queries"
 
 export type PeekKind = "definition" | "references"
-export const navigationKinds = ["definition", "references", "typeDefinition", "implementation"] as const
-export type NavigationKind = typeof navigationKinds[number]
 export const lookupKinds = [...navigationKinds, "documentHighlight"] as const
 export type LookupKind = typeof lookupKinds[number]
 export interface SymbolPosition {

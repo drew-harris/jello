@@ -37,6 +37,7 @@ export type Member = {
 export type Neighbors = {
   sessionID: string
   projectID: string
+  sideIDs?: string[]
   parent?: Member
   link?: Link
   children: Member[]

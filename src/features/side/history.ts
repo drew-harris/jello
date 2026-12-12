@@ -1,7 +1,6 @@
-import type { SessionInfo, SessionMessageInfo } from "@opencode/client"
-import type { MountedSession } from "@opencode/plugin/gui"
+import type { OpenCodeClient, SessionInfo, SessionMessageInfo } from "@opencode/client"
 
-type Client = Pick<MountedSession["server"]["client"], "message">
+type Client = { message: Pick<OpenCodeClient["message"], "list"> }
 
 export class CursorError extends Error {
   constructor() {

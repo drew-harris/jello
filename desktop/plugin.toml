@@ -1,0 +1,20 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "jello"
+name = "Jello"
+version = "0.1.8"
+contract = "1.22"
+entry = "init.js"
+description = "JJ history, stacks and review, side chats, Relay and inline references"
+capabilities = ["server-write"]
+
+[[stores]]
+name = "preferences"
+
+[[stores]]
+name = "tree"
+
+[[stores]]
+name = "stack"
+
+[[stores]]
+name = "recovery"

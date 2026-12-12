@@ -1,11 +1,89 @@
 # Jello
 
-Jello: an OpenCode Desktop GUI plugin.
+A native [OpenCode Desktop plugin](https://opencode.ai/docs/build/plugins/gui/)
+for JJ review, side chats, Relay and inline chat references. Targets Desktop
+**2.6.6**, GUI contract **1.22**, and the matching OpenCode server.
 
-Use OpenCode Desktop and server **2.2.6+** (the public experimental SDK
-this project builds against). Run `/reload` after installing server changes.
-For a remote checkout, install Jello and its command-line dependencies on the
-server that owns the checkout.
+## Install locally
+
+```sh
+bun install
+bun run build
+```
+
+Add the absolute path to this package to `plugins` in the desktop machine's
+`~/.config/opencode/opencode.json(c)`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["/Users/drew/programs/jello"]
+}
+```
+
+Enable **Jello** under **Settings → Extensions → Plugins**. Desktop asks for
+`server-write` because the plugin creates, prompts and archives sessions and
+calls its server RPCs. Approval is tied to the GUI files; approve the new
+version when upgrading from Electron or rebuilding. Use **Reload** there if
+Desktop is still showing the previous GUI.
+
+For remote projects also install the package on the server that owns the
+checkout. The server needs `jj` (0.47.1+ for Stack and worktrees) and Node.js
+22.22.2+ for TypeScript intelligence. See [JJ worktrees](docs/jj-worktrees.md)
+for workspace configuration. The existing `jjDiffBase`, `jjStackPrefix`,
+`jjWorktrees` and `artifactGuidance` server options apply.
+
+## Native controls
+
+| Action | How |
+| --- | --- |
+| JJ Tree | `/tree`, `/jj`, **⌘⇧J** or the panel menu. Double-click a change or press **d** for its diff. Click the graph or ⌘-click the row for files. Right-click for change actions. |
+| Stack | `/stack` or **⌘⌥J**. Drag a bookmark heading onto a change, select a group, or Shift-click the second endpoint of a range. |
+| Commit | `/commit` or **Commit** in the bottom bar. Review the working files, enter a message and press **⌘Enter**. |
+| JJ Diff | Use the range picker above the revision. **f** toggles the filterable file tree, **t** switches unified/split and **c** switches single/multi-file. In single-file mode, expand unchanged lines on demand. ⌘-click a working-copy file or use **Peek source**. |
+| Peek source | Click a TypeScript or JavaScript symbol to enable the query toolbar. Use **F12** for definitions, **Shift+F12** for references and **Shift+K** for hover information. **Alt+Left/Right** navigates history. In a source card, click a symbol for hover information or ⌘-click for its definition. |
+| Side chat | **+ Side chat**, **⌘⌥N**, `/side`, or `/side question`. Only the child receives the question. Both sessions share files. |
+| Sessions | `/sessions` shows the project tree, recovery controls and Relay inbox. Relay saves completed work for the parent; **Attach Relay** adds it to the parent's draft for review. |
+| Preferences | **Settings → Jello** controls JJ status, review layout, wrapping and side-chat visibility. Choose **Sonokai** under Appearance. |
+
+Use Ctrl in place of ⌘ on Windows and Linux. **Hide side chats** uses
+`Sessions.SetOwner` for the host's session and tab lists once a project is
+visited. The native API doesn't promise to filter Inbox or search results.
+
+Complete `jello-quote`, `jello-diff`, `jello-stack` and `jello-session` JSON
+fences render native cards. Use `jello_references` for actual IDs. For example:
+
+```jello-quote
+{"path":"desktop/init.ts","startLine":1,"endLine":6,"highlight":[2,"4-5"]}
+```
+
+Desktop controls wrapping and font size in the diff itself. The native diff
+doesn't expose Pierre's token-click shortcuts or inline comment widgets.
+Source previews use lightweight JavaScript and TypeScript highlighting.
+Desktop stores its own preferences. Existing server-side side-chat links and
+Relay receipts use the same records.
+
+## Development
+
+- `desktop/init.ts` defines the native window. `desktop/host.ts` owns
+  per-window reads, refresh scheduling, and server/directory routing.
+  The server entry is `src/index.ts`. Both reuse the feature models in `src/`.
+- `bun run build` bundles for the Desktop VM and copies the manifest into
+  `dist/gui/`. `bun run dev` watches both sources and the manifest. Publish
+  the package with both `src` and `dist/gui` included.
+- `bun run typecheck` checks both TypeScript environments. `bun run test`
+  includes a native bundle smoke test. `bun run test:gui` runs the legacy
+  browser fixtures for comparison.
+- To check the native plugin without opening another window, use the matching
+  2.6.6 Desktop executable with `--plugin-dir "$PWD/dist/gui" --plugin-index
+  --scene session --snap /tmp/jello-session.png`. The built-in session scene
+  is offline; use a real session for live server actions.
+
+<details>
+<summary>Electron reference: previous UI, shortcuts and feature details</summary>
+
+The following notes describe the earlier Solid UI. See the native controls
+above for current gestures, settings and installation.
 
 ## Side Chats and Relay
 
@@ -24,14 +102,19 @@ OpenCode still displays those rows in the native timeline.
 **Back · name** returns one level. Click a named child to reopen it, including
 after closing its tab. Running, failed and ready icons update without an open
 panel. **+N more** opens the project hierarchy after eight direct children.
-Change pill visibility in **Settings → Jello → Side chat pills**.
+Change pill visibility in **Settings → Jello → Side chats**.
 
 Toggle **Sessions** with `/sessions` or open it from the panel menu. The tree
 includes ordinary conversations and marks ordinary forks separately. Only
 registered Jello links nest. **Family actions → Start fresh sibling** creates
 an empty chat with the same parent. For an interrupted start, return to the
-original session to copy the input or retry in the existing child. The native
-sidebar can still list side chats; see [Desktop capabilities and verification](docs/side-chats.md).
+original session to copy the input or retry in the existing child.
+
+**Hide side chats in the native sidebar and Inbox** is on by default in Jello settings.
+This experimental CSS filter hides linked chats in Inbox (including Working) and supported vertical layouts
+once you visit the project. Turn it off to restore rows immediately. Search,
+counts and keyboard navigation can still include them. See [Desktop capabilities
+and verification](docs/side-chats.md).
 
 1. In an idle child choose **Relay to parent** or **Relay & archive**. Relay
    stages new completed work since the fork or last accepted relay. Review
@@ -404,100 +487,4 @@ The **Commit** button or `/commit` opens a message dialog. Confirming runs `jj c
 committing all working-copy changes and starting a new empty change. Canceling
 makes no changes; failures remain visible in the dialog.
 
-An [OpenCode Desktop](https://opencode.ai) GUI plugin, built with the experimental
-[GUI plugin SDK](https://opencode.ai/v2/docs/build/plugins/gui) (`@opencode/plugin/gui`).
-
-> The GUI plugin API is experimental and may change between releases.
-
-## What's inside
-
-```
-src/
-├── index.ts            Server part: Plugin.define from @opencode/plugin (id "jello")
-├── rpc.ts              Shared/demo RPC contract
-├── gui.tsx             ./gui-experimental entry: Plugin.define({ ...definition, setup })
-├── features/
-│   ├── artifacts/      Inline JSON references, bounded server reads and guidance
-│   ├── side/           Native side chats, family links, Relay journal and inbox
-│   ├── intelligence/   Workspace language service, RPC, restart and shared peek UI
-│   └── jj/             Self-contained JJ feature
-│       ├── server.ts   Server registration
-│       ├── rpc.ts      JJ RPC contract
-│       ├── status.ts   Runs jj status
-│       ├── overview.ts Structured revision metadata and jj log template
-│       ├── overview.test.ts
-│       ├── gui.tsx     JJ Tree panel, commands, launcher, and bars
-│       ├── panel.tsx   Session-scoped tree boundary
-│       ├── tree/       Structured history, lane layout, SVG/list components, tests
-│       ├── stack/      Bookmark groups, optimistic moves and range picker
-│       ├── diff/       Revision/range comparisons and Pierre review UI
-│       ├── status-bar.tsx
-│       ├── status-summary.ts
-│       ├── status-summary.test.ts
-│       └── style.css
-├── shared/             Async resources, caching, invalidation, actions, menus, command execution
-└── gui/
-    ├── definition.ts   Stored state declarations
-    ├── window.tsx      Shared setup and feature composition
-    ├── settings.tsx    Settings page component
-    └── style.css       Styles injected with ctx.add(Style, css)
-```
-
-New features belong in their own `src/features/<name>/` directory. Register their
-server and GUI setup functions from `src/index.ts` and `src/gui/window.tsx`.
-Feature IDs and CSS are namespaced so they do not collide with other Jello
-features. UI text is plain English inline; there is no internationalization layer.
-
-Remote repository data uses a window-owned TanStack Solid Query cache; local UI
-state stays in Solid signals/stores. JJ query definitions and centralized mutation
-invalidation live in `src/features/jj/queries.ts` and `mutations.ts`. Shared query
-lifecycle/backoff, UI-state caching, mutation feedback, menus, and command execution
-live in `src/shared/`.
-Workspace language intelligence and reusable peek UI live in
-`src/features/intelligence/`; JJ's token/side adapters stay inside JJ Diff.
-See [Shared feature primitives](docs/architecture.md) for boundaries, lifetimes,
-usage, and verification.
-
-## Develop
-
-```sh
-bun install
-bun run dev        # vite build --watch → dist/gui-experimental.cjs
-```
-
-Add the plugin's directory to your **global** OpenCode config, `~/.config/opencode/opencode.jsonc`
-(the desktop app does not read `cli.json`):
-
-```jsonc
-{
-  "plugins": ["/Users/drew/programs/jello"],
-}
-```
-
-Config changes load automatically; use `/reload` to force a full reload. Every rebuild reloads the plugin's GUI in every window.
-Find it under **Settings > Extensions > Plugins**, run **Jello** commands from the command palette, or open its
-panel from the side panel's **+** menu.
-
-## Scripts
-
-| Script              | What it does                            |
-| ------------------- | --------------------------------------- |
-| `bun run test`      | Runs all tests, including Solid's browser-condition model/lifecycle tests |
-| `bun run test:gui`  | Opens a local file-view smoke-test server with mock LSP and the real renderer |
-| `bun run build`     | Builds `dist/gui-experimental.cjs` once |
-| `bun run dev`       | Rebuilds on every change                |
-| `bun run typecheck` | Type-checks the project with `tsc`      |
-
-## Publish
-
-`bun run build` runs before `npm publish` (`prepublishOnly`). Users then add the package name to
-`plugins` in their `opencode.json(c)`; there is no separate GUI install step.
-
-## Notes
-
-- Only import shared modules the app provides (`effect`, `solid-js`, `solid-js/web`, `solid-js/store`,
-  `@opencode/plugin/gui`, `@opencode/plugin/rpc`, `@opencode/client`, …). The build fails on any other
-  `effect/*`, `solid-js/*`, or `@opencode/*` module.
-- Both processes evaluate the same bundle. Keep window code inside `setup` and main-process code inside `main`;
-  each process sees inert placeholders for the other's modules.
-- Token ids (`Ipc`, `Contract`, `Registry`) must be the plugin id or start with `jello.`.
+</details>

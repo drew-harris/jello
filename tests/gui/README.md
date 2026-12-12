@@ -1,5 +1,9 @@
 # File-view browser smoke test
 
+These are the legacy Electron component fixtures. For current Desktop
+verification see [Development](../../README.md#development) and
+`tests/gui-bundle.test.ts`.
+
 Run `bun run test:gui`, then open <http://127.0.0.1:5180>.
 
 The page uses the production file-view components with mock language responses
@@ -81,6 +85,12 @@ writes exist only in this page. Check:
 
 Open <http://127.0.0.1:5180/side.html>. The page registers the production
 Side GUI against an in-memory desktop adapter. No real session is accessed.
+
+Open **Native sidebar fixture**. `q10` and `grand` should be hidden. The
+ordinary fork, `q100`, horizontal tab and same ID on another server stay
+visible. Toggle the filter off and on to restore and hide the two rows.
+In the mock Inbox, `q10` and **Working** should follow the same toggle.
+**Draft**, **Shared prefix**, `root`, `other` and `q100` stay visible.
 
 - With the panel closed, there are eight child buttons and **+2 more**.
   `sideTest.change("q10", {status:"running"})` then

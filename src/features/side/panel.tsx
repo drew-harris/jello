@@ -83,6 +83,7 @@ export function FamilyPanel(props: {
   relay(archive: boolean): void
   archive(ids: string[]): void
   attach(receipt: Receipt): void
+  dismiss(receipt?: Receipt): void
 }) {
   const ctx = usePlugin()
   const ui = ctx.ui
@@ -192,6 +193,10 @@ export function FamilyPanel(props: {
       <section aria-label="Relay inbox">
         <div class="jello-side-line">
           <h3>Relay inbox</h3>
+          <Show when={inbox().size || props.page > 1 || props.inbox?.next}>
+            <ui.Button size="small" variant="ghost-muted" disabled={props.pending || props.inboxLoading}
+              onClick={() => props.dismiss()}>Clear inbox</ui.Button>
+          </Show>
           <Show when={props.page > 1 || props.inbox?.next}>
             <ui.Button size="small" variant="ghost-muted" disabled={props.page === 1 || props.inboxLoading || props.pending}
               onClick={() => props.newer()}>Newer</ui.Button>
@@ -208,7 +213,7 @@ export function FamilyPanel(props: {
           </div>
         </Show>
         <Show when={props.inbox && !inbox().size && !props.inboxLoading}>
-          <p>{props.page > 1 || props.inbox?.next ? "No relays on this page." : "No relays yet."}</p>
+          <p>{props.page > 1 || props.inbox?.next ? "No relays on this page." : "Relay inbox is empty."}</p>
         </Show>
         <Show when={inbox().size}>
           <p>Attach Relay adds a quote to your draft. Nothing is sent automatically.</p>
@@ -220,6 +225,8 @@ export function FamilyPanel(props: {
                 <ChatLink member={source()} open={open} />
                 <ui.Button size="small" icon="outline-quote" disabled={blocked()}
                   onClick={() => props.attach(receipt())}>Attach Relay</ui.Button>
+                <ui.Button size="small" variant="ghost-muted" disabled={props.pending || props.inboxLoading}
+                  onClick={() => props.dismiss(receipt())}>Dismiss</ui.Button>
               </div>
               <RelayDetails receipt={receipt()} now={now()} />
             </article>

@@ -68,6 +68,7 @@ function fixture() {
   }
   const reads: string[] = []
   const storage = {
+    remove: async (key: string) => { data.delete(key) },
     get: async (key: string) => { reads.push(key); return data.get(key) },
     set: async (key: string, value: unknown) => {
       if (faults.commit && key.includes("/inbox/")) throw new Error("journal unavailable")
@@ -157,6 +158,7 @@ test("cold navigation uses exact durable direct links, with no transcript or rec
   f.reload()
   f.reads.length = 0
   const neighbors = await f.store.neighbors(f.parent.id)
+  assert.deepEqual(neighbors.sideIDs?.sort(), [...children.map(m => m.id), nested.id].sort())
   assert.equal(neighbors.inbox, true)
   assert.deepEqual(neighbors.children.map(m => m.id).sort(), children.map(m => m.id).sort())
   assert.deepEqual((await f.store.neighbors(first.id)).children.map(m => m.id), [nested.id])
@@ -294,6 +296,32 @@ function receipt(link: Link, to: string, created: number, previous?: Receipt): R
   return { source: link.child, parent: link.parent, from, to, created, previous: previous?.id ?? "",
     id: receiptID(link.child, from, to), summary: `relay ${to}`, count: 1, files: [to], mode: "direct" }
 }
+
+test("dismiss and clear only retire inbox entries, preserving cursors and other parents across reload", async () => {
+  const f = fixture()
+  const parent = f.request(f.parent.id)
+  const child = await f.fork(parent.id, "child")
+  const nested = await f.fork(child.id, "nested")
+  const link = (await f.store.family(child.id)).link!
+  const other = await f.store.accept(receipt((await f.store.family(nested.id)).link!, "nested", 1))
+  let last = await f.store.accept(receipt(link, "first", 1))
+  for (let i = 2; i <= 55; i++) last = await f.store.accept(receipt(link, `r${i}`, i, last))
+  const page = await inboxFor(parent)
+  await f.store.dismiss(parent.id, child.id, last.to)
+  f.reload()
+  assert.deepEqual(await f.store.accept(last), last)
+  assert.equal((await inboxFor(parent, undefined, page)).receipts[0].to, "r54")
+  assert.equal((await f.store.family(child.id)).latest?.id, last.id)
+  f.reads.length = 0
+  await f.store.clearInbox(parent.id)
+  assert.ok(!f.reads.some(key => key.includes("/inbox/")))
+  f.reload()
+  assert.deepEqual((await inboxFor(parent)).receipts, [])
+  assert.equal((await f.store.neighbors(parent.id)).inbox, false)
+  assert.deepEqual((await inboxFor(f.request(child.id))).receipts, [other])
+  const next = await f.store.accept(receipt(link, "new", 56, last))
+  assert.deepEqual((await inboxFor(parent)).receipts, [next])
+})
 
 test("inbox pages stay bounded across sources, tied timestamps, new arrivals and server reload", async () => {
   const f = fixture()

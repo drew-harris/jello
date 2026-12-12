@@ -1,0 +1,14 @@
+{
+  "extends": "@opencode/plugin/gui-experimental/tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "lib": ["ESNext"],
+    "paths": {
+      "@opencode/plugin": ["../node_modules/@opencode/plugin/gui-experimental/types/plugin.d.ts"],
+      "@rune/ui": ["../node_modules/@opencode/plugin/gui-experimental/types/ui.d.ts"],
+      "@opencode/plugin/gui": ["../node_modules/legacy-plugin/dist/gui/index.d.ts"]
+    }
+  }
+}

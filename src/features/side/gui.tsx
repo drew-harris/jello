@@ -11,6 +11,7 @@ import { CursorError, hasNew } from "./history"
 import { inheritance, pillLimit, relayBlock, type Family, type InboxPage, type Receipt, type SessionsPage } from "./model"
 import { createNavigation, familyKey, liveMember, projectKey, seedNavigation, state } from "./navigation"
 import { Side } from "./rpc"
+import { createSidebarFilter } from "./sidebar"
 import { FamilyPanel } from "./panel"
 import css from "./style.css?inline"
 
@@ -35,7 +36,9 @@ export const setupSide: Plugin.Setup<typeof definition> = ctx => {
     const s = ctx.sessions.current()
     if (s && !s.server.data.session.get(s.id)?.parentID) return s
   }
-  const neighbors = createNavigation(queries, active)
+  const sidebar = createSidebarFilter(() => ctx.servers.list())
+  ctx.add(Style, () => prefs.value.hideInSidebar === false ? undefined : sidebar.css())
+  const neighbors = createNavigation(queries, active, sidebar.record)
   const open = (s: MountedSession, inbox = false) => {
     if (!current(s)) return
     setInboxVisit(inbox ? s.visit : undefined)
@@ -93,6 +96,7 @@ export const setupSide: Plugin.Setup<typeof definition> = ctx => {
           beforeLink(link) { recovery.set({ ...input, child: link.child, link, linked: false }) },
           linked(link) {
             linked = true
+            sidebar.record(session.server.id, [link.child])
             if (text) recovery.set({ ...input, child: link.child, linked: true })
             if (!signal.aborted) seedNavigation(queries, session, link)
           },
@@ -276,6 +280,20 @@ function SideView(props: {
         `Archive ${family()?.members.find(m => m.id === ids[0])?.title ?? ids[0]}?`, confirm: "Archive", danger: true }) && props.current())
       await archive(request, ids)
   })
+  const dismiss = (receipt?: Receipt) => props.act(async ({ client, id, directory, signal }) => {
+    const options = { location: { directory }, signal }
+    if (receipt) {
+      await client.rpc(Side).dismiss({ sessionID: id, source: receipt.source, to: receipt.to }, options)
+      if (queryData(inbox)?.receipts.length === 1 && !queryData(inbox)?.next)
+        setCursors(old => old.slice(0, -1))
+      return
+    }
+    if (!await ctx.dialogs.confirm({ title: "Clear Relay inbox?",
+      description: "Dismiss all relays on every page of this session’s inbox? Attached quotes and Relay history will stay intact.",
+      confirm: "Clear inbox", danger: true }) || !props.current()) return
+    await client.rpc(Side).clearInbox({ sessionID: id }, options)
+    setCursors([])
+  })
   const attach = (receipt: Receipt) => {
     if (!props.current()) return
     const composer = ctx.screen.current()?.composer
@@ -318,6 +336,6 @@ function SideView(props: {
       error={query.error ? errorMessage(query.error) : project.error ? errorMessage(project.error) : ""}
       retry={() => queries.invalidate(projectKey(s))}
       fork={() => props.fork()} fresh={() => { const id = family()?.link?.parent; if (id) props.fork(id) }}
-      relay={props.relay} archive={archiveIDs} attach={attach} />
+      relay={props.relay} archive={archiveIDs} attach={attach} dismiss={dismiss} />
   </div>
 }

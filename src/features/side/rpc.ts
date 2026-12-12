@@ -32,10 +32,16 @@ export const Side = Rpc.define({
   methods: {
     link: { input: link, output: link },
     accept: { input: receipt, output: receipt },
+    dismiss: {
+      input: { type: "object", properties: { sessionID: id, source: id, to: id },
+        required: ["sessionID", "source", "to"], additionalProperties: false },
+      output: bool,
+    },
+    clearInbox: { input: session, output: bool },
     neighbors: {
       input: session,
       output: {
-        type: "object", properties: { sessionID: id, projectID: id, parent: member, link,
+        type: "object", properties: { sessionID: id, projectID: id, sideIDs: { type: "array", items: id }, parent: member, link,
           children: { type: "array", items: member }, inbox: bool },
         required: ["sessionID", "projectID", "children", "inbox"], additionalProperties: false,
       },
@@ -67,6 +73,6 @@ export const Side = Rpc.define({
     },
   },
   events: {
-    changed: { schema: { type: "object", properties: { child: id, parent: id }, required: ["child", "parent"], additionalProperties: false } },
+    changed: { schema: { type: "object", properties: { child: id, parent: id }, required: ["parent"], additionalProperties: false } },
   },
 })

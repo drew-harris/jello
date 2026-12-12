@@ -15,6 +15,7 @@ const [infos, setInfos] = createSignal({})
 const links = new Map()
 const history = new Map()
 const receipts = []
+const dismissed = new Set()
 const draft = new Map()
 const recoveries = new Map()
 const registrations = {}
@@ -76,8 +77,8 @@ const server = {
       neighbors: async ({ sessionID }) => {
         log.push("neighbors:" + sessionID)
         const link = links.get(sessionID)
-        return { sessionID, projectID: project.id, link, parent: link && row(link.parent), children: children(sessionID),
-          inbox: receipts.some(r => r.parent === sessionID) }
+        return { sessionID, projectID: project.id, sideIDs: [...links.keys()], link, parent: link && row(link.parent), children: children(sessionID),
+          inbox: receipts.some(r => r.parent === sessionID && !dismissed.has(r.id)) }
       },
       sessions: async () => {
         log.push("sessions")
@@ -92,9 +93,17 @@ const server = {
         links.set(input.child, input)
       },
       accept: async receipt => { receipts.unshift(receipt); return receipt },
+      dismiss: async ({ sessionID, source, to }) => {
+        dismissed.add(receipts.find(r => r.parent === sessionID && r.source === source && r.to === to).id)
+        return true
+      },
+      clearInbox: async ({ sessionID }) => {
+        receipts.filter(r => r.parent === sessionID).forEach(r => dismissed.add(r.id))
+        return true
+      },
       inbox: async ({ sessionID }) => {
         log.push("inbox:" + sessionID)
-        return { receipts: receipts.filter(r => r.parent === sessionID) }
+        return { receipts: receipts.filter(r => r.parent === sessionID && !dismissed.has(r.id)) }
       },
     }),
   },
@@ -111,6 +120,7 @@ const screen = { composer: {
 } }
 Object.assign(ctx, {
   id: "jello", sessions: { current }, screen: { current: () => screen },
+  servers: { list: () => ["mock", "mock-remote", "other"] },
   add: (registry, value) => (registrations[registry] ??= []).push(value),
   tabs: { open: ({ id }, { focus }) => { log.push(`open:${id}:${focus}`); if (focus) navigate(id) } },
   layout: { open: () => setPanel(true), toggle: () => setPanel(!panel()), state: () => panel() ? "visible" : "closed" },
@@ -148,6 +158,34 @@ render(() => {
   setupSide(ctx)
   const props = { get session() { return current() }, screen, active: true }
   return <main>
+    <For each={registrations.style.filter(style => typeof style === "function")}>{style =>
+      <style>{style()}</style>}
+    </For>
+    <details>
+      <summary>Native sidebar fixture</summary>
+      <button onClick={() => setPills(old => ({ ...old, hideInSidebar: old.hideInSidebar === false }))}>Toggle filter</button>
+      <For each={["root", "other", "q10", "grand", "q100"]}>{id =>
+        <div data-titlebar-tab-slot="" data-orientation="vertical">
+          <a data-titlebar-tab-link="" href={`/server/bW9jaw/session/${id}`}>{id}</a>
+        </div>}
+      </For>
+      <div data-titlebar-tab-slot="" data-orientation="horizontal">
+        <a data-titlebar-tab-link="" href="/server/bW9jaw/session/q10">Horizontal</a>
+      </div>
+      <div data-titlebar-tab-slot="" data-orientation="vertical">
+        <a data-titlebar-tab-link="" href="/server/b3RoZXI/session/q10">Other server</a>
+      </div>
+      <div data-slot="sidebar-inbox">
+        <button data-slot="sidebar-inbox-item">Draft</button>
+        <For each={["root", "other", "q10", "q100"]}>{id =>
+          <button data-slot="sidebar-inbox-item" data-focus-key={`inbox:mock\0${id}`}>{id}</button>}
+        </For>
+        <button data-slot="sidebar-inbox-item" data-focus-key={"inbox:mock-remote\0q10"}>Shared prefix</button>
+        <div data-slot="sidebar-inbox-working">
+          <button data-slot="sidebar-inbox-item" data-focus-key={"inbox:mock\0grand"}>Working</button>
+        </div>
+      </div>
+    </details>
     <h1>{infos()[current().id].title}</h1>
     {registrations.slot[0].render(props)}
     <button onClick={() => run("sessions")}>/sessions</button>
