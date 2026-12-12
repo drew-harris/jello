@@ -3,6 +3,23 @@ import { Rpc } from "@opencode/plugin/rpc"
 // RPC schema validation disables regex patterns. Validate commit-ID syntax in
 // server helpers; use only length constraints in the transport schemas.
 
+const treeCommit = {
+  type: "object",
+  properties: {
+    commitID: { type: "string" }, changeID: { type: "string" },
+    changeIDPrefix: { type: "string" },
+    parents: { type: "array", items: { type: "string" } },
+    description: { type: "string" }, author: { type: "string" }, timestamp: { type: "string" },
+    bookmarks: { type: "array", items: { type: "string" } },
+    bookmarkLabels: { type: "array", items: { type: "string" } },
+    remoteBookmarkLabels: { type: "array", items: { type: "string" } },
+    current: { type: "boolean" }, immutable: { type: "boolean" }, empty: { type: "boolean" },
+    conflict: { type: "boolean" }, divergent: { type: "boolean" },
+  },
+  required: ["commitID", "changeID", "changeIDPrefix", "parents", "description", "author", "timestamp", "bookmarks", "current", "immutable", "empty", "conflict", "divergent"],
+  additionalProperties: false,
+} as const
+
 const revisionSchema = {
   type: "object",
   properties: {
@@ -26,6 +43,27 @@ const revisionSchema = {
 export const Status = Rpc.define({
   id: "jello.jj.status",
   methods: {
+    stack: {
+      input: { type: "object", properties: { directory: { type: "string" } }, required: ["directory"], additionalProperties: false },
+      output: { type: "object", properties: {
+        base: { type: "string" }, branch: { type: "string" }, warning: { type: "string" },
+        protectedNames: { type: "array", items: { type: "string" } },
+        changes: { type: "array", items: {
+          ...treeCommit, properties: { ...treeCommit.properties, added: { type: "integer" }, removed: { type: "integer" },
+            conflicting: { type: "array", items: { type: "string" } } },
+          required: [...treeCommit.required, "added", "removed", "conflicting"],
+        } },
+      }, required: ["base", "branch", "protectedNames", "changes"], additionalProperties: false },
+    },
+    stackWrite: {
+      input: { type: "object", properties: {
+        directory: { type: "string" }, commitID: { type: "string" },
+        action: { type: "string", enum: ["create", "rename", "move", "remove", "insert", "describe", "edit", "abandon"] },
+        name: { type: "string", maxLength: 1024 }, value: { type: "string", maxLength: 65536 },
+        expected: { type: "string", maxLength: 131072 },
+      }, required: ["directory", "commitID", "action", "expected"], additionalProperties: false },
+      output: { type: "object", properties: { saved: { type: "boolean" } }, required: ["saved"], additionalProperties: false },
+    },
     fileChanges: {
       input: {
         type: "object", properties: { directory: { type: "string" }, path: { type: "string" } },
@@ -186,25 +224,7 @@ export const Status = Rpc.define({
         type: "object",
         properties: {
           hasMore: { type: "boolean" },
-          commits: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                commitID: { type: "string" }, changeID: { type: "string" },
-                changeIDPrefix: { type: "string" },
-                parents: { type: "array", items: { type: "string" } },
-                description: { type: "string" }, author: { type: "string" }, timestamp: { type: "string" },
-                bookmarks: { type: "array", items: { type: "string" } },
-                bookmarkLabels: { type: "array", items: { type: "string" } },
-                remoteBookmarkLabels: { type: "array", items: { type: "string" } },
-                current: { type: "boolean" }, immutable: { type: "boolean" }, empty: { type: "boolean" },
-                conflict: { type: "boolean" }, divergent: { type: "boolean" },
-              },
-              required: ["commitID", "changeID", "changeIDPrefix", "parents", "description", "author", "timestamp", "bookmarks", "current", "immutable", "empty", "conflict", "divergent"],
-              additionalProperties: false,
-            },
-          },
+          commits: { type: "array", items: treeCommit },
         },
         required: ["commits", "hasMore"],
         additionalProperties: false,
@@ -254,6 +274,8 @@ export const Status = Rpc.define({
           knownCommitID: { type: "string", minLength: 40, maxLength: 64 },
           knownBaseCommitID: { type: "string", minLength: 40, maxLength: 64 },
           againstMain: { type: "boolean" },
+          startID: { type: "string", maxLength: 64 },
+          baseID: { type: "string", maxLength: 64 },
           changeID: { type: "string", minLength: 32, maxLength: 64 },
         },
         required: ["directory"],

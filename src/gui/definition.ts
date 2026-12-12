@@ -14,6 +14,15 @@ export function normalizeDiffFontSize(value: number | undefined): number {
 // Add `os: ["macos", "linux"]` to limit the plugin to some operating systems.
 export const definition = Plugin.define({
   stores: {
+    sideRecovery: Store.session(Schema.Struct({
+      directory: Schema.String, child: Schema.String, text: Schema.String, promptID: Schema.String, linked: Schema.Boolean,
+      link: Schema.optional(Schema.Struct({
+        child: Schema.String, parent: Schema.String, boundary: Schema.String, count: Schema.Number, fresh: Schema.Boolean,
+      })),
+    }), { directory: "", child: "", text: "", promptID: "", linked: false }),
+    jjStack: Store.session(Schema.Struct({
+      directory: Schema.String, selected: Schema.String, collapsed: Schema.Array(Schema.String),
+    }), { directory: "", selected: "", collapsed: [] }),
     jjDiff: Store.global(Schema.Struct({
       layout: Schema.Literals(["unified", "split"]),
       multiFile: Schema.Boolean,

@@ -1,6 +1,6 @@
 import { Panel, Style, type PanelTab, type Plugin } from "@opencode/plugin/gui"
 import type { definition } from "../../../gui/definition"
-import { diffTabTitle, parseDiffTabID, reusableDiffTab, type DiffTabRevision } from "./tab"
+import { diffTabTitle, parseDiffTabID, rangeTitle, reusableDiffTab, type DiffTabRevision } from "./tab"
 import { DiffNavigation, diffSessionKey } from "./navigation"
 import { DiffView } from "./view"
 import type { DiffModel } from "./state"
@@ -51,7 +51,8 @@ export const setupDiff: Plugin.Setup<typeof definition> = (ctx) => {
       const key = scoped(diffSessionKey(session), id)
       let tab = tabs.get(key)
       if (!tab) {
-        tab = { id, get title() { return diffTabTitle(revisions()[key], target.againstMain) }, closable: "compact", tabbable: true }
+        tab = { id, group: "jello.jj.diff", get title() { return target.startID || target.baseID
+          ? rangeTitle(target) : diffTabTitle(revisions()[key], target.againstMain) }, closable: "compact", tabbable: true }
         tabs.set(key, tab)
       }
       return [tab]

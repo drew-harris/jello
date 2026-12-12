@@ -3,6 +3,8 @@ import { Hello } from "./rpc.ts"
 import { setupJJ } from "./features/jj/server.ts"
 import { setupIntelligence } from "./features/intelligence/server.ts"
 import { setupJJWorktrees } from "./features/jj/worktrees/server.ts"
+import { setupSide } from "./features/side/server.ts"
+import { setupArtifacts } from "./features/artifacts/server.ts"
 
 // Server part: runs in the OpenCode server. Its id is also the GUI's id (ctx.id).
 export default Plugin.define({
@@ -10,6 +12,8 @@ export default Plugin.define({
   async setup(ctx) {
     await setupJJ(ctx)
     await setupJJWorktrees(ctx)
+    await setupSide(ctx)
+    await setupArtifacts(ctx)
     const cleanupIntelligence = await setupIntelligence(ctx)
     await ctx.rpc.register(Hello, {
       greet: async (input) => {

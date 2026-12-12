@@ -15,10 +15,23 @@ import { pushChange } from "./tree/push.ts"
 import { readFileChanges } from "./file-changes.ts"
 import { readWorktreeSessions } from "./tree/worktree-sessions-server.ts"
 import { diffBaseOption } from "./diff/base.ts"
+import { readStack, writeStack } from "./stack/server.ts"
+import type { StackWrite } from "./stack/model.ts"
 
 export async function setupJJ(ctx: Plugin.Context) {
   const diffBase = diffBaseOption(ctx.options.jjDiffBase)
+  const writes = new Map<string, Promise<unknown>>()
+  function serialize<T>(directory: string, work: () => Promise<T>) {
+    const next = (writes.get(directory) ?? Promise.resolve()).catch(() => {}).then(work)
+    writes.set(directory, next)
+    return next.finally(() => { if (writes.get(directory) === next) writes.delete(directory) })
+  }
   await ctx.rpc.register(Status, {
+    stack: (input, context) => readStack((input as { directory: string }).directory, diffBase, context.signal),
+    stackWrite: (input, context) => {
+      const { directory, ...op } = input as StackWrite & { directory: string }
+      return serialize(directory, () => writeStack(directory, op, diffBase, context.signal))
+    },
     fileChanges: async (input, context) => {
       const { directory, path } = input as { directory: string; path: string }
       return readFileChanges(directory, path, context.signal)
@@ -29,7 +42,7 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     gitPush: async (input, context) => {
       const { directory, commitID } = input as { directory: string; commitID: string }
-      await pushChange(directory, commitID, context.signal)
+      await serialize(directory, () => pushChange(directory, commitID, context.signal))
       return { pushed: true }
     },
     squashDetails: async (input, context) => {
@@ -38,12 +51,12 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     squashBelow: async (input, context) => {
       const { directory, commitID, parentID, message } = input as { directory: string; commitID: string; parentID: string; message?: string }
-      await squashBelow(directory, commitID, parentID, message, context.signal)
+      await serialize(directory, () => squashBelow(directory, commitID, parentID, message, context.signal))
       return { squashed: true }
     },
     edit: async (input, context) => {
       const { directory, commitID } = input as { directory: string; commitID: string }
-      await editChange(directory, commitID, context.signal)
+      await serialize(directory, () => editChange(directory, commitID, context.signal))
       return { edited: true }
     },
     bookmarks: async (input, context) => {
@@ -52,7 +65,7 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     setBookmark: async (input, context) => {
       const { directory, commitID, name } = input as { directory: string; commitID: string; name: string }
-      await setBookmark(directory, commitID, name, context.signal)
+      await serialize(directory, () => setBookmark(directory, commitID, name, context.signal))
       return { set: true }
     },
     revisionFiles: async (input, context) => {
@@ -61,17 +74,17 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     newChange: async (input, context) => {
       const { directory, commitID } = input as { directory: string; commitID?: string }
-      await newChange(directory, context.signal, commitID)
+      await serialize(directory, () => newChange(directory, context.signal, commitID))
       return { created: true }
     },
     describe: async (input, context) => {
       const { directory, commitID, message } = input as { directory: string; commitID: string; message: string }
-      await describe(directory, commitID, message, context.signal)
+      await serialize(directory, () => describe(directory, commitID, message, context.signal))
       return { described: true }
     },
     abandon: async (input, context) => {
       const { directory, commitID } = input as { directory: string; commitID: string }
-      await abandon(directory, commitID, context.signal)
+      await serialize(directory, () => abandon(directory, commitID, context.signal))
       return { abandoned: true }
     },
     tree: async (input, context) => {
@@ -87,15 +100,16 @@ export async function setupJJ(ctx: Plugin.Context) {
       return readChangedFiles(directory, context.signal)
     },
     diff: async (input, context) => {
-      const { directory, commitID, changeID, knownCommitID, againstMain, knownBaseCommitID } = input as {
+      const { directory, commitID, changeID, knownCommitID, againstMain, knownBaseCommitID, startID, baseID } = input as {
+        startID?: string; baseID?: string
         directory: string; commitID?: string; changeID?: string; knownCommitID?: string; againstMain?: boolean; knownBaseCommitID?: string
       }
       if (commitID && changeID) throw new Error("Supply a commit ID or change ID, not both.")
-      return readRevisionDiff(directory, changeID ?? commitID ?? "", context.signal, knownCommitID, { againstMain, knownBaseCommitID, diffBase })
+      return readRevisionDiff(directory, changeID ?? commitID ?? "", context.signal, knownCommitID, { againstMain, knownBaseCommitID, diffBase, startID, baseID })
     },
     commit: async (input, context) => {
       const { directory, message } = input as { directory: string; message: string }
-      await commit(directory, message, context.signal)
+      await serialize(directory, () => commit(directory, message, context.signal))
       return { committed: true }
     },
     overview: async (input, context) => {

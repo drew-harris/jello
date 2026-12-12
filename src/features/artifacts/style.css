@@ -1,0 +1,27 @@
+.jello-card {
+  color: var(--text-base); background: var(--background-base); border: 1px solid var(--border-base); border-radius: 8px;
+  min-width: 0; min-height: 38px; margin: 6px 0; max-width: 100%; overflow: hidden; font: 12px/1.5 var(--font-family-sans, system-ui);
+}
+.jello-card :is(.jello-card-toolbar, .jello-card-frame, .jello-card-session, .jello-card-actions, .jello-card-meta) {
+  display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 5px;
+}
+.jello-card-toolbar, .jello-card-session { padding: 6px 46px 6px 10px; background: var(--surface-base); }
+.jello-card-toolbar { border-bottom: 1px solid var(--border-base); }
+.jello-card-session { width: 100%; text-align: start; }
+.jello-card :is(.jello-card-title, .jello-card-toolbar > strong, .jello-card-session > strong) { flex: 1 1 auto; min-width: 0; text-align: start; }
+.jello-card :is(button, strong, p) { overflow-wrap: anywhere; }
+.jello-card button { display: inline-flex; gap: 4px; align-items: center; border-radius: 4px; color: inherit; }
+.jello-card button:not(.jello-card-session) { padding: 3px 5px; }
+.jello-card button:hover, .jello-card [aria-pressed=true] { background: var(--surface-base-hover); }
+.jello-card :focus-visible { outline: 1px solid var(--text-interactive-base); outline-offset: -1px; }
+.jello-card :is(small, .jello-card-path, .jello-card-chain p) { color: var(--text-weak); font-size: 11px; }
+.jello-card > :is(p, small), .jello-card-meta { display: flex; justify-content: space-between; padding: 6px 12px; margin: 0; }
+.jello-card .jello-card-totals { color: var(--text-diff-delete-base); }
+.jello-card-totals span { color: var(--text-diff-add-base); }
+.jello-card-patch { max-height: 420px; overflow: auto; }
+.jello-card .jello-card-chain { list-style: none; padding: 0 10px 0 20px; margin: 8px 0; }
+.jello-card .jello-card-chain li { position: relative; border-left: 1px solid var(--border-base); padding-block: 4px; }
+.jello-card-chain li::before { content: ""; position: absolute; left: -3px; top: 14px; width: 5px; height: 5px; background: var(--text-weaker); border-radius: 50%; }
+.jello-card-chain li > p, .jello-card-chain li > div { margin: 0 0 0 10px; }
+.jello-card-chain .jello-card-toolbar { padding-right: 8px; margin-top: 4px; }
+.jello-card-chain strong { font-family: var(--font-family-mono, monospace); }

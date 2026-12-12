@@ -58,3 +58,21 @@ file without a symbol lookup, hide Refresh query, and retain gutter signs and
 Escape navigation. A plain click must not open it. In the app, check both tree
 rows and section filenames in single-file and stacked diff modes; ordinary tree
 selection and stacked-header path copying should remain unchanged.
+
+## Stack and cards
+
+Open <http://127.0.0.1:5180/cards.html?stack>. The mock directory and bookmark
+writes exist only in this page. Check:
+
+- Focus the topic heading, use Alt+↓, or drag to a Change. The preview should
+  not shift the targets. Set `window.cardsTest.offline = true` and move again:
+  the failed write should roll back. Reset it to `false` before continuing.
+- In the range picker drag from the bottom toward the top, or use Shift+↓
+  twice then Enter. `window.cardsTest.visits` records the inclusive endpoints.
+- The source starts at 31 and highlights 32–33. Click `item32` for hover,
+  choose **Peek definition** and dismiss the full source with Escape.
+  **Open working file** records the line-range link.
+- Toggle split/unified. Only the addition should be highlighted. **Open JJ
+  Diff** records the file and Change. The session card records a session visit.
+- `window.cardsTest.calls` has no `quote:45` before expanding `run`. Expand
+  it and check the highlighted line 48, then collapse it.

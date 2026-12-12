@@ -84,14 +84,79 @@ cancelled and performs at most one follow-up read. Hidden or unmounted queries
 remain invalidated until used again. Mutation success does not await slow reads.
 
 The client cache is window-local, not repository truth. External JJ changes still
-need polling; there are no cross-window events or server-side request deduplication
-introduced by this migration. Server single-flight caches remain useful across
-clients.
+need polling. Server single-flight caches remain useful across clients.
 
 Gates prevent competing mutation submissions across components in the same
 window/repository. They are not distributed locks across windows or clients.
 Dialog callers use `rethrow: true` so the dialog retains failures and stays open;
 validation, confirmation, close behavior and success wording remain feature-owned.
+
+### Stack and comparisons
+
+`jj/stack/server.ts` resolves the tip and unique fork point using the shared
+default-branch resolver, follows parent edges, and batches uncached statistics
+by immutable commit. Boundaries use local bookmarks only. `stack/model.ts`
+drives grouping, range targets, drag previews and server validation. A write
+re-reads the graph and checks the expected base, ordered commits, current
+position, mutability and local names. The server queues JJ writes per directory
+within a plugin instance; the window also uses a repository mutation scope.
+Neither serializes external JJ commands. The Stack writer coalesces rapid moves
+of one boundary, discards speculative state on failure, and revalidates.
+
+The range picker observes the same Stack query and freezes the selection's
+snapshot during a gesture. `diff/tab.ts` retains legacy IDs and encodes the
+comparison separately from the selected file. A `startID` is inclusive and
+must still lead to the head on a linear path; `baseID` is exclusive.
+`againstMain` resolves the unique common ancestor. `diff/server.ts` resolves
+the endpoints before generating the patch. Both commit hashes participate
+in the unchanged check and are passed through to context expansion. Query
+keys include comparison kind and anchors, while view models remain per tab
+and session. Divergent versions use exact commits.
+
+### Side Chats and Relay
+
+Only the mounted session's public client exposes native fork and paginated
+message reads. `side/actions.ts` captures that client and session before
+awaiting; visit/directory checks guard focus and composer actions. The native
+fork gets an independent timeline. `side/history.ts` captures the **child**
+message boundary after ID remapping, respects staged undo, and follows opaque
+server cursors in sequence order. Initial slash text, a stable submission ID
+and the captured boundary are recoverable through the original session store.
+No attempt is made to infer a relationship from titles or unrelated forks.
+
+`side/server.ts` stores links and an append-only receipt journal by project
+in plugin storage. Acceptance is serialized per source. An interval's receipt
+is also its cursor advancement: tip and reverse-time index hints are checked
+against committed receipts. Duplicate and lost-ack retries return the accepted
+interval. The parent reads eight receipts per page; unchanged pages validate
+index keys without transferring bodies. Polling occurs only in visible panels.
+The storage API has no distributed compare-and-swap.
+
+Only a deliberate relay builds a digest or requests stateless compaction.
+Delivery is a composer quote with a stable comment ID, attached by the user
+in the parent. The public prompt hook runs before durable admission, and a
+synthetic message can enter a running turn. Neither can guarantee one-time
+delivery to the *next* prompt. Attachment does not consume a receipt, and
+archiving is a separate operation after acceptance.
+
+### Interactive chat references
+
+`artifacts/gui.tsx` registers the four fence languages through `CodeBlock`.
+The host supplies complete blocks and a reactive routed session, but no
+durable message or block ID. A Change card therefore carries its own full
+head ID rather than pinning by message text. Invalid input falls back to
+ordinary code. `model.ts` bounds untrusted JSON; server RPCs independently
+verify the session's project and directory, paths, ranges and IDs.
+
+Queries are scoped by server, project, session and checkout. Near-viewport
+cards enable reads; collapsed frames make no requests. Source excerpts use
+Pierre's highlighter with original line offsets and pass the displayed line
+to the existing language client. Diff previews use literal single-file JJ
+filters, skip working-copy snapshots, crop hunks server-side, and share the
+single-file `DiffRenderer`. Preview payloads are capped at 512 Ki characters
+and 2,500 patch lines. Session links resolve live same-project metadata
+without loading message history. The optional server context hook is for
+primary turns; title, compaction and generation use separate host hooks.
 
 ## Language intelligence boundary
 

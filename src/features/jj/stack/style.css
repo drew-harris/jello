@@ -1,0 +1,40 @@
+.jello-stack, .jello-range { color: var(--text-base); font-size: 12px; min-width: 0; }
+.jello-stack { position: relative; height: 100%; display: flex; flex-direction: column; }
+.jello-stack [data-drag-handle=true] { cursor: grab; user-select: none; touch-action: none; }
+.jello-stack [data-drag-handle=true]:active { cursor: grabbing; }
+.jello-stack-preview { position: absolute; z-index: 1; top: 0; right: 0; margin: 0; pointer-events: none;
+  background: var(--surface-raised-base, white); border: 1px solid var(--border-base); border-radius: 6px; }
+.jello-stack-list { min-height: 0; overflow: auto; padding: 4px 8px; }
+.jello-stack :is(header, footer, p), .jello-stack-row, .jello-stack-group {
+  display: flex; align-items: center; gap: 6px; padding: 5px 6px; flex-wrap: wrap; overflow-wrap: anywhere;
+}
+.jello-stack header { padding: 6px 12px; border-bottom: 1px solid var(--border-base); }
+.jello-stack :is(header strong, .jello-stack-group > button:first-child) { margin-right: auto; }
+.jello-stack :is(small, footer), .jello-range code { font-size: 11px; color: var(--text-weak); }
+.jello-stack-group, .jello-stack footer { border-top: 1px solid var(--border-base); margin-top: 6px; }
+.jello-stack-group:first-child { border-top: none; }
+.jello-stack button, .jello-range button { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; padding: 3px 5px; max-width: 100%; }
+.jello-stack-row { padding-left: 15px; border-radius: 5px; }
+.jello-stack button:hover, .jello-range button:hover, .jello-stack-row:hover { background: var(--surface-base-hover); }
+.jello-stack button:disabled, .jello-range button:disabled { opacity: .45; }
+.jello-stack-row:has([aria-current=true]), .jello-range [aria-pressed=true] { background: var(--surface-base-active); }
+.jello-stack [data-current=true] code, .jello-range-divider { color: var(--text-interactive-base); }
+.jello-stack-row[data-drop=true], .jello-stack :focus-visible, .jello-range :focus-visible, .jello-stack:focus-visible {
+  outline: 1px solid var(--text-interactive-base); outline-offset: -1px;
+}
+.jello-stack-subject { flex: 1; min-width: 120px; }
+.jello-stack-subject :is(code, span), .jello-range button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jello-stack-subject code { flex: none; font-size: 11px; }
+.jello-stack-totals, .jello-stack [role=alert] { color: var(--text-diff-delete-base); font-variant-numeric: tabular-nums; }
+.jello-stack-totals span { color: var(--text-diff-add-base); }
+.jello-stack-more { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: end; color: var(--text-weak); }
+@media (hover:hover) {
+  .jello-stack :is(.jello-stack-group, .jello-stack-row):not(:hover, :focus-within) .jello-stack-more { display: none; }
+}
+.jello-stack-form :is(input, textarea) { width: 100%; padding: 8px; border: 1px solid var(--border-base); border-radius: 5px; }
+.jello-jj-diff:has(> .jello-range) { display: flex; flex-direction: column; }
+.jello-range { position: relative; padding: 5px 12px 0; background: var(--jj-diff-toolbar-bg); }
+.jello-range-popup { position: absolute; z-index: 12; left: 8px; top: 100%; width: min(390px, 95%); padding: 6px; border-radius: 7px;
+  max-height: min(420px, 55vh); overflow: auto; background: var(--jj-diff-bg); box-shadow: 0 6px 24px #0002; border: 1px solid var(--border-base); user-select: none; }
+.jello-range-popup button { display: block; width: 100%; text-align: left; padding: 6px; }
+.jello-range-popup .jello-range-divider { border-top: 1px solid var(--border-base); margin-top: 4px; font-weight: 600; }

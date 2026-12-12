@@ -2,6 +2,104 @@
 
 Jello: an OpenCode Desktop GUI plugin.
 
+Use OpenCode Desktop and server **2.2.6+** (the public experimental SDK
+this project builds against). Run `/reload` after installing server changes.
+For a remote checkout, install Jello and its command-line dependencies on the
+server that owns the checkout.
+
+## Side Chats and Relay
+
+Use **⌘⌥N** (Ctrl+Alt+N), `/side`, or **New Side Chat** to fork a conversation
+in a separate native session. `/side investigate the test failure` sends the
+text to the child after the fork succeeds. The GUI command receives only text:
+file attachments and comments stay in the parent draft. OpenCode needs some
+history to fork. A running parent can continue; the fork gets the history the
+host has settled, excluding staged undo. **Both chats share files and edits.**
+
+Open **Side chats** by the composer or in the panel menu. Follow the parent
+link, browse the nested family, or fork again. The panel shows how many messages
+were inherited; the SDK can't collapse those rows in the native timeline.
+**Start fresh** creates an empty sibling with the same parent. The existing
+chat stays available. If setup or submission fails, return to the original
+panel to copy the input or retry in the existing child when its boundary was
+captured. Dismiss recovery to start another fork.
+
+1. In an idle child choose **Relay to parent** or **Relay & archive**. Relay
+   stages new completed work since the fork or last accepted relay. Review
+   warnings for different directories or a missing relay marker after undo.
+2. In the parent's **Side chats → Relay inbox**, expand a receipt to review
+   the quoted digest and file list. Choose **Attach Relay** to add it to the
+   current draft, then send that draft when ready. Staging never prompts,
+   interrupts or wakes the parent. The SDK has no atomic next-prompt delivery
+   acknowledgement, so attachment is explicit. Receipts remain available
+   even if you discard a draft.
+3. Archive one session or confirm the family count to archive descendants too.
+   Queued or running sessions block archiving. A failed archive leaves an
+   accepted relay intact. Archive operations use native session updates and
+   can partially complete if a later update fails.
+
+Relays up to 24,000 characters are direct. Larger digests can make **one
+stateless model request** (up to 120,000 input characters, 30-second timeout),
+with a marked excerpt if unavailable. Digests omit reasoning, raw tool logs
+and attachment bodies; secret filtering is best-effort. Session links and
+receipts persist in server plugin storage. See [the architecture notes](docs/architecture.md)
+for boundaries and failure recovery.
+
+## Interactive chat references
+
+On a session screen, complete Markdown fences with one of these languages can
+render interactive cards. Each example is a single JSON object. Replace paths
+and IDs with actual references; `jello_references` lists recent same-project
+sessions and full JJ IDs from the last snapshot. Set the server plugin option
+`"artifactGuidance": false` to disable the agent instructions and helper.
+Existing cards still render. Incomplete fences, invalid JSON and other languages
+keep OpenCode's normal code rendering.
+
+```jello-quote
+{"path":"src/features/jj/diff/server.ts","startLine":6,"endLine":9,"highlight":[6,"7-8"]}
+```
+
+Quotes read current working files. Click a TS/JS identifier or press Enter
+for hover information; Cmd/Ctrl-click or **F12** for a definition peek. Use
+←/→ between symbols. Refresh, wrap, copy the source, or open its file at the
+selected lines. Ranges are inclusive and 1-based; `line` selects a single line.
+
+```jello-diff
+{"path":"src/features/jj/diff/tab.ts","scope":"pr","startLine":12,"endLine":48,"highlight":"20-24"}
+```
+
+`pr` defaults to the last JJ snapshot of `@` against the default-branch
+common ancestor. To follow a particular revision, add `head`. For a single
+Change use `"scope":"change"` **and a full `head` ID**. A full Change ID
+follows rewrites; use an exact commit for a divergent version. To compare an
+explicit exclusive base with a head, use `pr` with both `base` and `head`.
+No revsets or short IDs. Preview ranges use new-side lines. Pure deletions
+anchor to the preceding surviving line, or line 1 at the beginning of a file
+or for a deleted file. Switch unified/split, copy the patch, or open the
+comparison in JJ Diff. Historical previews never start working-copy LSP.
+
+```jello-stack
+{"title":"Opening a diff","frames":[{"symbol":"openRevisionDiff","path":"src/features/jj/diff/navigation.ts","line":10,"tag":"GUI"},{"symbol":"open","depth":1,"note":"Selects a review tab"}]}
+```
+
+This is a call chain. Expand a frame to fetch its source, click its path to
+jump, or copy the chain. Frames without a location are text only.
+
+```jello-session
+{"sessionId":"ses_replace_with_real_id","title":"Investigate intermittent failure"}
+```
+
+Session links show the server's title and state, with an optional caption.
+They only resolve inside the routed server and project. Missing or inaccessible
+sessions show as unavailable.
+
+Keep references under 16,384 characters. Paths must be workspace-relative;
+absolute paths, traversal and escaping symlinks are rejected. Excerpts support
+up to 400 lines (line numbers through 1,000,000), 100 highlight ranges, 64 KiB
+of UTF-8 text and 4 MiB source files. Call chains allow 24 frames, depth 0–6.
+Use ordinary language fences for proposed code, never inline source or patches
+in a reference.
+
 ## Sonokai theme
 
 Choose **Sonokai** under **Settings > Appearance > Theme** (requires OpenCode
@@ -13,6 +111,36 @@ counterpart. Zed-only features (cursor, selection, search highlights, terminal
 ANSI overrides, and syntax font styles) aren't mapped to unsupported theme tokens.
 
 ## JJ feature
+
+### Stack and range picker
+
+Use `/stack`, **⌘⌥J** (Ctrl+Alt+J), or **Stack** in the panel menu. Stack
+follows actual parents down from the unique tip above `@` to the common
+ancestor with the default branch. Each local bookmark ends a group; Changes
+above the highest bookmark are **Local WIP**. Group totals sum per-Change
+additions and deletions. The working copy shows its changed files. Collapse
+groups and select Changes independently per session and checkout.
+
+- **↑/↓** or **j/k** select; **d**, Enter on a subject, or double-click opens
+  the Change diff. **n** inserts a Change after the selection, rebasing its
+  descendants. **m** describes, **e** edits, and **a** confirms abandonment.
+- **b** or **Start group** creates a boundary. Set `"jjStackPrefix":"drew/"`
+  for prefixed suggestions. Drag a bookmark heading to a Change to preview
+  the resulting counts, release to move, or hit Escape to cancel. Use
+  **Alt+↑/↓** on the heading for single steps. Moves cannot cross or replace
+  another boundary. **Remove bookmark** uses `jj bookmark forget`: it keeps
+  the Changes and untracks corresponding remotes locally. **Rename** uses
+  `jj bookmark rename`. Stack runs no fetch, push or PR operations.
+- **Diff group** opens the combined patch. In JJ Diff's range dropdown,
+  select a Change, a group, or **Full Stack**. Drag across contiguous Changes
+  in either direction, Shift-click, or use **Shift+↑/↓** then Enter. Escape
+  dismisses the dropdown. Endpoints are inclusive; the lower endpoint's
+  parent is the exclusive base. Full Stack uses the true common ancestor.
+
+Stack supports up to 250 Changes. Ambiguous tips, merges, other branches,
+divergent versions, protected names, or conflicting/multiple boundaries lead
+to a read-only view or a prompt to inspect JJ Tree. The same `jjDiffBase`
+setting as JJ Diff applies. JJ **0.47.1+** is required on the server.
 
 ### JJ workspaces / OpenCode worktrees
 
@@ -280,6 +408,8 @@ src/
 ├── rpc.ts              Shared/demo RPC contract
 ├── gui.tsx             ./gui-experimental entry: Plugin.define({ ...definition, setup })
 ├── features/
+│   ├── artifacts/      Inline JSON references, bounded server reads and guidance
+│   ├── side/           Native side chats, family links, Relay journal and inbox
 │   ├── intelligence/   Workspace language service, RPC, restart and shared peek UI
 │   └── jj/             Self-contained JJ feature
 │       ├── server.ts   Server registration
@@ -290,6 +420,8 @@ src/
 │       ├── gui.tsx     JJ Tree panel, commands, launcher, and bars
 │       ├── panel.tsx   Session-scoped tree boundary
 │       ├── tree/       Structured history, lane layout, SVG/list components, tests
+│       ├── stack/      Bookmark groups, optimistic moves and range picker
+│       ├── diff/       Revision/range comparisons and Pierre review UI
 │       ├── status-bar.tsx
 │       ├── status-summary.ts
 │       ├── status-summary.test.ts

@@ -28,6 +28,7 @@ import { openFileClick } from "./file-open"
 import { createViewVisibility, queryData } from "../../../shared/gui/query"
 import { repositoryServices } from "../../../shared/gui/repository"
 import { diffQuery } from "../queries"
+import { RangePicker } from "../stack/picker"
 
 const fileKind = (file: FileDiffMetadata) => ({ new: "A", deleted: "D", "rename-pure": "R", "rename-changed": "R", change: "M" })[file.type]
 const count = (file: FileDiffMetadata, kind: "additionLines" | "deletionLines") => file.hunks.reduce((total, hunk) => total + hunk[kind], 0)
@@ -40,7 +41,43 @@ interface DiffResult {
   refreshError: string
 }
 
-function DiffFile(props: { file: FileDiffMetadata; layout: "unified" | "split"; wrap: boolean; screen: SessionScreen; peek: CodePeek; loadDiffFiles: FileDiffContentsLoader; registerHunkNavigator: RegisterHunkNavigator }) {
+type DiffDisplay = { file: FileDiffMetadata; layout: "unified" | "split"; wrap: boolean }
+
+// Both the review surface and chat excerpts use Pierre's single-file renderer.
+// Excerpts deliberately omit working-copy gestures, comments and expansion.
+export function DiffRenderer(props: DiffDisplay & {
+  viewer: FileDiff<DiffAnnotation["metadata"]>
+  container?(element: HTMLDivElement): void
+  options?: Parameters<FileDiff<DiffAnnotation["metadata"]>["setOptions"]>[0]
+  annotations?: DiffAnnotation[]
+  css?: string
+}) {
+  const ctx = usePlugin<typeof definition>()
+  let container!: HTMLDivElement
+  const fontSize = () => normalizeDiffFontSize(ctx.stores.jjDiff.value.fontSize)
+  createEffect(() => {
+    props.viewer.setOptions({
+      diffStyle: props.layout,
+      theme: { light: "jello-jj-light", dark: "jello-jj-dark" },
+      themeType: ctx.appearance.mode(),
+      overflow: props.wrap ? "wrap" : "scroll",
+      diffIndicators: "bars",
+      lineDiffType: "word-alt",
+      hunkSeparators: "line-info-basic",
+      disableFileHeader: true,
+      enableGutterUtility: false,
+      ...props.options,
+      unsafeCSS: `${diffThemeCSS(ctx.appearance.mode() === "dark")}\n${props.css ?? ""}`,
+    })
+    props.viewer.render({ fileDiff: props.file, containerWrapper: container, lineAnnotations: props.annotations, forceRender: true })
+  })
+  onCleanup(() => { props.viewer.cleanUp(); container.replaceChildren() })
+  return <div class="jello-jj-diff-renderer" style={{ "--diffs-font-family": ctx.appearance.font("mono"),
+    "--diffs-font-size": `${fontSize()}px`, "--diffs-line-height": `${fontSize() + 10}px` }}
+    ref={el => { container = el; props.container?.(el) }} />
+}
+
+function DiffFile(props: DiffDisplay & { screen: SessionScreen; peek: CodePeek; loadDiffFiles: FileDiffContentsLoader; registerHunkNavigator: RegisterHunkNavigator }) {
   const ctx = usePlugin<typeof definition>()
   let container!: HTMLDivElement
   const viewer = new FileDiff<DiffAnnotation["metadata"]>()
@@ -97,23 +134,11 @@ function DiffFile(props: { file: FileDiffMetadata; layout: "unified" | "split"; 
     scroll.scrollTop += bounds.top - scroll.getBoundingClientRect().top - (scroll.clientHeight - bounds.height) / 2
     return true
   }))
-  const fontSize = () => normalizeDiffFontSize(ctx.stores.jjDiff.value.fontSize)
-  const lineHeight = () => fontSize() + 10
-  createEffect(() => {
-    const dark = ctx.appearance.mode() === "dark"
-    viewer.setOptions({
-      diffStyle: props.layout,
+  return <DiffRenderer file={props.file} layout={props.layout} wrap={props.wrap} container={el => { container = el }}
+    viewer={viewer} annotations={comments.annotations(props.file)} css={occurrences.css} options={{
       expandUnchanged: expanded(),
       loadDiffFiles: props.loadDiffFiles,
-      theme: { light: "jello-jj-light", dark: "jello-jj-dark" },
-      themeType: ctx.appearance.mode(),
-      overflow: props.wrap ? "wrap" : "scroll",
-      diffIndicators: "bars",
-      lineDiffType: "word-alt",
-      hunkSeparators: "line-info-basic",
-      disableFileHeader: true,
       enableLineSelection: true,
-      enableGutterUtility: false,
       onLineSelectionEnd: (range) => comments.open(props.file, range),
       renderAnnotation: comments.render,
       onTokenClick: (token, event) => props.peek.click(props.file.name, token, event),
@@ -121,15 +146,7 @@ function DiffFile(props: { file: FileDiffMetadata; layout: "unified" | "split"; 
         occurrences.rendered(node, props.file.name, phase)
         node.oncontextmenu = phase === "unmount" ? null : (event) => props.peek.contextmenu(props.file.name, event)
       },
-      unsafeCSS: `${diffThemeCSS(dark)}\n${occurrences.css}`,
-    })
-    // FileDiff skips unchanged file inputs even after setOptions; option-only
-    // updates (layout, wrapping, expanded context, etc.) must force a render.
-    viewer.render({ fileDiff: props.file, containerWrapper: container, lineAnnotations: comments.annotations(props.file), forceRender: true })
-  })
-  onCleanup(() => { viewer.cleanUp(); container.replaceChildren() })
-  return <div class="jello-jj-diff-renderer" style={{ "--diffs-font-family": ctx.appearance.font("mono"),
-    "--diffs-font-size": `${fontSize()}px`, "--diffs-line-height": `${lineHeight()}px` }} ref={container} />
+    }} />
 }
 
 function TreeEntry(props: {
@@ -262,6 +279,7 @@ export function DiffView(props: DiffViewProps) {
         && (node.isContentEditable || node.matches("button, a, input, textarea, select, [tabindex]")) && node !== panel)) return
       panel.focus({ preventScroll: true })
     }}>
+    <RangePicker session={props.session} tabID={props.tabID} />
     <ErrorBoundary fallback={(error, reset) => <div class="jello-jj-diff-empty" role="alert">
     <p>{errorMessage(error)}</p><ui.Button onClick={reset}>Retry</ui.Button>
   </div>}>
@@ -368,7 +386,7 @@ function DiffContents(props: DiffViewProps & { modelKey: string; registerHunkNav
     }
   }, (error) => ctx.toast.show({ title: "Could not expand unchanged lines", description: errorMessage(error), variant: "error" }))
   const peek = createCodePeek(() => props.session, () => active()?.data?.revision.commitID ?? "",
-    () => active()?.data?.workingCopySource ?? !!active()?.data?.revision.current)
+    () => props.session.directory === repository.directory && (active()?.data?.workingCopySource ?? !!active()?.data?.revision.current))
   // Code clicks focus the enclosing section (outside .diff-main), so attach at
   // window level and scope to this panel instead of relying on child bubbling.
   const peekKeydown = (event: KeyboardEvent) => {

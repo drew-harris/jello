@@ -5,6 +5,7 @@ import { PanelView } from "./panel"
 import { StatusBar } from "./status-bar"
 import { CommitDialog } from "./commit-dialog"
 import { setupDiff } from "./diff/gui"
+import { setupStack } from "./stack/gui"
 import css from "./style.css?inline"
 import treeCSS from "./tree/style.css?inline"
 import { repositoryServices, sessionRepository } from "../../shared/gui/repository"
@@ -14,6 +15,7 @@ import { createJJMutations } from "./mutations"
 // All JJ window contributions live here; the Jello shell only composes features.
 export const setupJJ: Plugin.Setup<typeof definition> = (ctx) => {
   setupDiff(ctx)
+  setupStack(ctx)
   const repositories = repositoryServices(ctx)
   const key = `${ctx.id}:jj`
   const [focusRequest, setFocusRequest] = createSignal(0)

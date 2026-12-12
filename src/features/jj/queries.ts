@@ -13,11 +13,15 @@ import { reuseDiffFiles } from "./diff/files"
 import { parsePatchFiles } from "@pierre/diffs"
 import { DIFF_POLL_INTERVAL } from "./diff/poll"
 import type { SquashDetails } from "./tree/squash-model"
+import type { Stack } from "./stack/model"
 
 type Client = MountedSession["server"]["client"]
 // Until the server exposes stable store/workspace IDs, directory is the workspace
 // boundary. Never share a query across servers, sessions' checkout paths or refs.
 export const jjQueryKey = (repository: Repository) => ["jj", repository.server, repository.directory] as const
+export const stackQuery = (cache: QueryClient, repository: Repository, client: Client) => queryOptions(
+  readQueryOptions<Stack>(cache, [...jjQueryKey(repository), "stack"], async (signal) =>
+    await client.rpc(Status).stack({ directory: repository.directory }, { signal, location: { directory: repository.directory } }) as Stack))
 
 export const historyQuery = (cache: QueryClient, repository: Repository, client: Client, limit: number) => queryOptions(
   readQueryOptions<TreeHistory>(cache, [...jjQueryKey(repository), "history", limit], async (signal) =>
@@ -56,20 +60,22 @@ export function diffQuery(cache: QueryClient, repository: Repository, client: Cl
   if (!target || target.directory !== repository.directory) throw new Error("Invalid diff tab for this repository")
   return queryOptions(readQueryOptions<DiffData>(cache,
     [...jjQueryKey(repository), "diff", target.changeID ? "change" : "commit", target.changeID ?? target.commitID,
-      ...(target.againstMain ? ["main"] : [])],
+      ...(target.againstMain ? ["main"] : target.startID ? ["range", target.startID] : target.baseID ? ["base", target.baseID] : [])],
     async (signal, previous) => {
       const knownCommitID = previous?.data.revision.commitID
       const changeID = target.changeID ?? (!previous?.data.revision.divergent ? previous?.data.revision.fullChangeID : undefined)
       const update = await client.rpc(Status).diff({ directory: repository.directory,
          ...(changeID ? { changeID } : { commitID: knownCommitID ?? target.commitID }),
          ...(target.againstMain ? { againstMain: true } : {}),
-         ...(target.againstMain && previous?.data.baseCommitID ? { knownBaseCommitID: previous.data.baseCommitID } : {}),
-        ...(knownCommitID ? { knownCommitID } : {}) }, { signal }) as RevisionDiff
+         ...(target.startID ? { startID: target.startID } : {}),
+         ...(target.baseID ? { baseID: target.baseID } : {}),
+         ...(previous?.data.baseCommitID ? { knownBaseCommitID: previous.data.baseCommitID } : {}),
+        ...(knownCommitID ? { knownCommitID } : {}) }, { signal, location: { directory: repository.directory } }) as RevisionDiff
       signal.throwIfAborted()
       if (update.unchanged && !previous) throw new Error("Missing cached diff. Refresh to load it again.")
       const data = update.unchanged ? { ...update, patch: previous!.data.patch } : update
       const files = previous?.data.patch === data.patch ? previous.files
-        : reuseDiffFiles(previous?.files ?? [], parsePatchFiles(data.patch, `${repository.directory}:${data.revision.commitID}`, true).flatMap((patch) => patch.files))
+        : reuseDiffFiles(previous?.files ?? [], parsePatchFiles(data.patch, `${repository.directory}:${data.baseCommitID ?? ""}:${data.revision.commitID}`, true).flatMap((patch) => patch.files))
       return { data, files }
-    }, { interval: DIFF_POLL_INTERVAL, poll: (value) => !!target.againstMain || !!value?.data.revision.current }))
+    }, { interval: DIFF_POLL_INTERVAL, poll: (value) => !!(target.againstMain || target.startID || target.baseID || value?.data.revision.current) }))
 }

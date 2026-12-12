@@ -2,6 +2,7 @@ import { runJJ, validateCommitID } from "../command.ts"
 import { abortable, AsyncCache } from "../../../shared/server/async-cache.ts"
 
 const cache = new AsyncCache<string[]>(30_000, 64)
+export const invalidateBookmarks = (directory: string) => cache.invalidate(directory)
 
 export function listBookmarks(directory: string, signal?: AbortSignal): Promise<string[]> {
   if (signal?.aborted) return Promise.reject(signal.reason)

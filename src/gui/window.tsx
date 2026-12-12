@@ -1,6 +1,8 @@
 import { Command, SettingsPage, Style, Theme, type Plugin } from "@opencode/plugin/gui"
 import { sonokai } from "./themes/sonokai"
 import { setupJJ } from "../features/jj/gui"
+import { setupSide } from "../features/side/gui"
+import { setupArtifacts } from "../features/artifacts/gui"
 import type { definition } from "./definition"
 import { SettingsView } from "./settings"
 import css from "./style.css?inline"
@@ -17,6 +19,8 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   setupIntelligence(ctx)
   ctx.add(Style, css)
   setupJJ(ctx)
+  setupSide(ctx)
+  setupArtifacts(ctx)
 
   ctx.add(Command, (): Command => ({
     id: "hello",
