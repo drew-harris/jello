@@ -3,8 +3,15 @@ import ui = require("@rune/ui")
 export const small = (text: string, color: Color = "text-weak") =>
   ui.text(text, { size: 11, color })
 
-export const tool = (icon: IconName, label: string, onPress: UiHandler, disabled = false, selected = false) =>
-  ui.button({ icon, label, help: label, size: "small", variant: selected ? "neutral" : "ghost", disabled, onPress })
+// In Desktop 2.6.6 enter:"none" still fades descendants. An explicit
+// non-opacity transition shorter than one frame settles the whole subtree.
+export const instant = { enter: "scale spring:0.001", exit: "none" }
+
+// Keep the existing hit area. A regular button reserves a gap after its
+// leading icon even when there's no text, shifting it off center.
+export const toolSize = { w: 40, h: 24, size: "small" } as const
+export const tool = (icon: IconName, label: string, onPress: UiHandler, disabled = false, pressed?: boolean) =>
+  ui.iconButton({ ...toolSize, icon, label, help: label, disabled, pressed, onPress })
 
 export const totals = ({ added, removed }: { added: number; removed: number }) =>
   ui.row({ align: "center", gap: 6 }, [small(`+${added}`, "status-success"), small(`−${removed}`, "status-danger")])

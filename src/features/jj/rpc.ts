@@ -20,6 +20,16 @@ const treeCommit = {
   additionalProperties: false,
 } as const
 
+const treeHistory = {
+  type: "object",
+  properties: {
+    hasMore: { type: "boolean" },
+    commits: { type: "array", items: treeCommit },
+  },
+  required: ["commits", "hasMore"],
+  additionalProperties: false,
+} as const
+
 const revisionSchema = {
   type: "object",
   properties: {
@@ -220,14 +230,40 @@ export const Status = Rpc.define({
         required: ["directory", "limit"],
         additionalProperties: false,
       },
-      output: {
+      output: treeHistory,
+    },
+    log: {
+      input: {
         type: "object",
         properties: {
-          hasMore: { type: "boolean" },
-          commits: { type: "array", items: treeCommit },
+          directory: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 2000 },
+          revset: { type: "string", maxLength: 1024 },
         },
-        required: ["commits", "hasMore"],
+        required: ["directory", "limit"],
         additionalProperties: false,
+      },
+      output: treeHistory,
+    },
+    logPreview: {
+      input: {
+        type: "object", properties: {
+          directory: { type: "string" }, commitID: { type: "string", minLength: 40, maxLength: 64 },
+          baseCommitID: { type: "string", minLength: 40, maxLength: 64 },
+        }, required: ["directory", "commitID"], additionalProperties: false,
+      },
+      output: {
+        type: "object", properties: { patch: { type: "string" } }, required: ["patch"], additionalProperties: false,
+      },
+    },
+    logRebase: {
+      input: {
+        type: "object", properties: {
+          directory: { type: "string" }, commitID: { type: "string", minLength: 40, maxLength: 64 },
+          destinationID: { type: "string", minLength: 40, maxLength: 64 },
+        }, required: ["directory", "commitID", "destinationID"], additionalProperties: false,
+      },
+      output: {
+        type: "object", properties: { rebased: { type: "boolean" } }, required: ["rebased"], additionalProperties: false,
       },
     },
     worktreeSessions: {

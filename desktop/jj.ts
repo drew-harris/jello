@@ -7,11 +7,12 @@ import { createChangeActions } from "../src/features/jj/tree/actions"
 import { setupChangeDialogs } from "./change-dialogs"
 import { worktreeSessionGroups, type WorktreeSession, type WorktreeSessionSnapshot } from "../src/features/jj/tree/worktree-sessions"
 import { button, feedback, hint, scope, type Host } from "./host"
-import { changeLabel, doublePress, small, tool } from "./controls"
+import { changeLabel, doublePress, small, tool, toolSize } from "./controls"
 import { setupStatus } from "./status"
 import type { OpenDiff } from "./diff"
 import { fileCount, fileStatus, files } from "./files"
 import { setupStack } from "./stack"
+import { setupLog } from "./log/panel"
 
 const colors: Color[] = ["#588db4", "#9674bd", "#729b60", "#ba9255", "#b27499", "#529e91"]
 const center = ROW_HEIGHT / 2
@@ -105,6 +106,27 @@ export function setupJJ(h: Host, open: OpenDiff) {
   ctx.AddCommand({ id: "jj.status.toggle", title: "Toggle JJ status bar", group: "JJ",
     run: () => h.prefs.Set({ ...h.prefs.Get(), status: !h.prefs.Get().status }) })
   setupStatus(h, open, commit)
+  // Both graph panels share the same guards, confirmation prompts and writes.
+  const actionsFor = (s: Session, commits: TreeCommit[], checkout?: () => void) =>
+    createChangeActions({ busy: () => !!h.working(s), commits: () => commits,
+      async run(id, row) {
+        if (!h.current(s)) return
+        const { commitID } = row
+        const label = row.changeID.slice(0, 8)
+        if (id === "diff-main") return open(s, { ...row, directory: s.directory, againstMain: true })
+        if (id === "bookmark" || id === "squash") return changeDialog(id, s, row)
+        if (id === "describe") return edit(s, "Describe change", row.description.split("\n")[0],
+          message => h.jj(s, "describe", { commitID, message }), false, label)
+        if (id === "abandon" && !await Dialog.ConfirmAsync({ title: `Abandon ${label}?`, body: row.description,
+          confirmLabel: "Abandon", destructive: true })) return
+        if (id === "push" && !await Dialog.ConfirmAsync({ title: "Push bookmarks to Git?", body: row.bookmarks.join(", ") })) return
+        const ok = await h.act(s, `JJ · ${id}…`, async () => {
+          await h.jj(s, id === "new" ? "newChange" : id === "push" ? "gitPush" : id, { commitID })
+        })
+        if (ok && (id === "new" || id === "edit") && h.current(s)) checkout?.()
+      },
+    })
+  setupLog(h, open, actionsFor, commit)
   ctx.AddCommand({ id: "jj.open", title: "Open JJ Tree", bind: "mod+shift+j", editable: true, group: "JJ",
     section: "session", requiresSession: true, slash: { name: "tree" }, run: showTree })
   ctx.AddCommand({ id: "jj.tree", title: "Open JJ Tree", hidden: true, group: "JJ",
@@ -130,22 +152,7 @@ export function setupJJ(h: Host, open: OpenDiff) {
       const selected = rows.find(r => r.id === value.selected) ?? rows.find(r => r.commit.current) ?? rows[0]
       const active = selected?.commit
       const busy = !!h.working(s)
-      const actions = createChangeActions({ busy: () => !!h.working(s), commits: () => data?.commits ?? [],
-        async run(id, row) {
-          const { commitID } = row
-          const label = row.changeID.slice(0, 8)
-          if (id === "diff-main") return open(s, { ...row, directory: s.directory, againstMain: true })
-          if (id === "bookmark" || id === "squash") return changeDialog(id, s, row)
-          if (id === "describe") return edit(s, "Describe change", row.description.split("\n")[0],
-            message => h.jj(s, "describe", { commitID, message }), false, label)
-          if (id === "abandon" && !await Dialog.ConfirmAsync({ title: `Abandon ${label}?`, body: row.description,
-            confirmLabel: "Abandon", destructive: true })) return
-          if (id === "push" && !await Dialog.ConfirmAsync({ title: "Push bookmarks to Git?", body: row.bookmarks.join(", ") })) return
-          await h.act(s, `JJ · ${id}…`, async () => {
-            await h.jj(s, id === "new" ? "newChange" : id === "push" ? "gitPush" : id, { commitID })
-          })
-        },
-      })
+      const actions = actionsFor(s, data?.commits ?? [])
       const menu = async (row: TreeCommit, event: UiEvent) => {
         const id = await Menu.OpenAsync({ x: event.x, y: event.y, items: [
           { id: "diff", title: "Open diff", shortcut: "D", icon: "split", enabled: !/^0+$/.test(row.commitID) },
@@ -220,7 +227,7 @@ export function setupJJ(h: Host, open: OpenDiff) {
               await h.jj(s, "newChange")
               update({ selected: "", expanded: [] })
             }), busy || q.pending),
-            ui.button({ text: "@", label: "Jump to working copy", help: "Jump to working copy", size: "small",
+            ui.button({ ...toolSize, text: "@", label: "Jump to working copy", help: "Jump to working copy",
               variant: "ghost", disabled: !workingCopy, onPress: () => workingCopy && choose(workingCopy) }),
             tool("refresh", "Refresh history (r)", refresh, busy || q.pending),
           ]),

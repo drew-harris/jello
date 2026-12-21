@@ -5,6 +5,7 @@ import { commit } from "./commit.ts"
 import { readDiffContext, readRevisionDiff } from "./diff/server.ts"
 import { readChangedFiles } from "./changed-files.ts"
 import { readTree } from "./tree/server.ts"
+import { readLog, readLogPreview, rebaseLogChange } from "./log/server.ts"
 import { abandon } from "./tree/abandon.ts"
 import { describe } from "./tree/describe.ts"
 import { newChange } from "./tree/new.ts"
@@ -90,6 +91,19 @@ export async function setupJJ(ctx: Plugin.Context) {
     tree: async (input, context) => {
       const { directory, limit } = input as { directory: string; limit: number }
       return readTree(directory, limit, context.signal)
+    },
+    log: async (input, context) => {
+      const { directory, limit, revset } = input as { directory: string; limit: number; revset?: string }
+      return readLog(directory, limit, context.signal, revset)
+    },
+    logPreview: async (input, context) => {
+      const { directory, commitID, baseCommitID } = input as { directory: string; commitID: string; baseCommitID?: string }
+      return readLogPreview(directory, commitID, context.signal, baseCommitID)
+    },
+    logRebase: async (input, context) => {
+      const { directory, commitID, destinationID } = input as { directory: string; commitID: string; destinationID: string }
+      await serialize(directory, () => rebaseLogChange(directory, commitID, destinationID, context.signal))
+      return { rebased: true }
     },
     worktreeSessions: async (input, context) => {
       const { directory } = input as { directory: string }

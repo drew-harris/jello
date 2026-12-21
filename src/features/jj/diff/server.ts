@@ -64,12 +64,15 @@ export async function readRevisionDiff(directory: string, commitID: string, sign
   if (matches.length !== 1) throw new Error("Change not found or divergent. Reopen a specific version from JJ Tree.")
   const original = matches[0]
   const current = commits.find((commit) => commit.current)
-  const live = !comparison?.readOnly && !!original && original.changeID === current?.changeID && !original.divergent && !current.divergent
+  // JJ Log opens a pinned comparison as two commit IDs. Even if one is
+  // currently @, the full diff must keep the same endpoints as the preview.
+  const pinned = !byChange && !!comparison?.baseID && /^[0-9a-f]+$/.test(comparison.baseID)
+  const live = !pinned && !comparison?.readOnly && !!original && original.changeID === current?.changeID && !original.divergent && !current.divergent
   const emptyParent = current?.empty && current.parents.length === 1 && current.parents[0] === original.commitID
   // Only snapshot historical tabs when they may be the source of an empty @.
   // Check again after snapshotting: unrecorded edits can make @ non-empty.
   let workingCopySource = live
-  if (!live && emptyParent && !comparison?.readOnly) {
+  if (!live && !pinned && emptyParent && !comparison?.readOnly) {
     const snapshot = await runJJ(["log", "--no-graph", "-r", "@", "-T", identityTemplate], options)
     const checkout = JSON.parse(snapshot.stdout.trim()) as typeof original
     workingCopySource = checkout.empty && checkout.parents.length === 1 && checkout.parents[0] === original.commitID

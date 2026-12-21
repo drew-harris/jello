@@ -38,9 +38,10 @@ for workspace configuration. The existing `jjDiffBase`, `jjStackPrefix`,
 | Action | How |
 | --- | --- |
 | JJ Tree | `/tree`, `/jj`, **⌘⇧J** or the panel menu. Double-click a change or press **d** for its diff. Click the graph or ⌘-click the row for files. Right-click for change actions. |
+| JJ Log | `/jjui` or **JJ Log** in the panel menu. Browse revisions and preview patches side by side. Press **?** for searchable actions. |
 | Stack | `/stack` or **⌘⌥J**. Drag a bookmark heading onto a change, select a group, or Shift-click the second endpoint of a range. |
 | Commit | `/commit` or **Commit** in the bottom bar. Review the working files, enter a message and press **⌘Enter**. |
-| JJ Diff | Use the range picker above the revision. **f** toggles the filterable file tree, **t** switches unified/split and **c** switches single/multi-file. In single-file mode, expand unchanged lines on demand. ⌘-click a working-copy file or use **Peek source**. |
+| JJ Diff | Use the range picker above the revision. Press **?** to search [JJ Diff shortcuts](#jj-diff), or ⌘-click a working-copy file to peek at its source. |
 | Peek source | Click a TypeScript or JavaScript symbol to enable the query toolbar. Use **F12** for definitions, **Shift+F12** for references and **Shift+K** for hover information. **Alt+Left/Right** navigates history. In a source card, click a symbol for hover information or ⌘-click for its definition. |
 | Side chat | **+ Side chat**, **⌘⌥N**, `/side`, or `/side question`. Only the child receives the question. Both sessions share files. |
 | Sessions | `/sessions` shows the project tree, recovery controls and Relay inbox. Relay saves completed work for the parent; **Attach Relay** adds it to the parent's draft for review. |
@@ -62,6 +63,41 @@ doesn't expose Pierre's token-click shortcuts or inline comment widgets.
 Source previews use lightweight JavaScript and TypeScript highlighting.
 Desktop stores its own preferences. Existing server-side side-chat links and
 Relay receipts use the same records.
+
+### JJ Log
+
+Inspired by [jjui](https://github.com/idursun/jjui). The graph starts at the
+working copy when it’s in the log. Circles are mutable changes, diamonds are
+immutable, and a dotted line means a parent is outside the current view.
+
+| Keys | Action |
+| --- | --- |
+| **j / k**, **↓ / ↑** | Move through revisions or files. **Shift+J / K** follows a parent or child in the graph. **@** jumps to the working copy. |
+| **/**, **Shift+L** | Search loaded revisions locally, or edit the JJ revset. In the revset picker, use **↑ / ↓** for presets and recent queries, **Tab** to edit, **Enter** to apply. An empty revset restores the default. |
+| **p**, **Shift+P** | Toggle the preview or move it below the graph. Narrow panes stack automatically. **Ctrl+H / L** adjusts the split. |
+| **l / h**, **d** | Browse changed files, return to the graph, or open the selection in JJ Diff. |
+| **Space**, **Esc** | Pin a comparison base, then move to preview the difference from that snapshot. **d** opens the exact pair. **Esc** backs out of the current mode. |
+| **r** | Pick a new parent with **j / k**, then press **Enter** to review and confirm. Only the selected change moves; descendants stay behind and may be rewritten. |
+| **Enter**, **n**, **e**, **c** | Describe, create a child, edit a change, or commit the working copy. |
+| **b**, **Shift+B**, **Shift+S**, **a** | Toggle bookmarked revisions, set a bookmark, squash into a parent, or review an abandon request. |
+
+The log loads in groups of 100 up to 2,000 revisions. **Ctrl+R** refreshes it.
+Moving quickly skips intermediate preview requests. The six most recent
+patches are cached by exact commit IDs, and file navigation reuses the loaded
+patch. Previews above 2 MiB offer a link to JJ Diff.
+
+### JJ Diff
+
+These shortcuts apply in the full JJ Diff panel. The JJ Log preview keeps its own bindings.
+
+| Keys | Action |
+| --- | --- |
+| **j / k**, **→ / ←** | Next / previous file in tree order. **g / Shift+G** jumps to the first / last file. |
+| **/** | Filter files by path. Use **↓ / ↑** to browse matches and **Enter** to return to the diff. Navigation stays within the visible filter until **Esc** clears it. Narrow panels open a file picker. |
+| **f**, **t**, **c** | Toggle the file tree, unified/split layout, or single/multi-file mode. |
+| **e**, **o** | Toggle unchanged lines in single-file mode, or peek at working-copy source. |
+| **y / Shift+Y** | Copy the file path / short change ID. |
+| **r**, **? / F1** | Refresh the diff, or search and run an action. |
 
 ## Development
 

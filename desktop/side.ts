@@ -4,7 +4,7 @@ import { inheritance, pillLimit, relayBlock, sessionTree, type InboxPage, type L
   type Receipt, type SessionsPage } from "../src/features/side/model"
 import { button, feedback, hint, scope, type Host } from "./host"
 import { sideSource } from "./transport"
-import { small, tool } from "./controls"
+import { small, tool, toolSize } from "./controls"
 import { revisionAge } from "../src/features/jj/diff/time"
 
 interface Recovery {
@@ -50,8 +50,8 @@ export function setupSide(h: Host) {
       owned.add(id)
     }
   }
-  prefs.Changed.Connect(value => {
-    if (!value.hide) {
+  prefs.Changed.Connect(() => {
+    if (!prefs.Get().hide) {
       for (const id of owned) Sessions.SetOwner(id)
       owned.clear()
     }
@@ -163,10 +163,12 @@ export function setupSide(h: Host) {
     if (!s || s.id !== props.sessionId) return
     const data = neighbors(s).data
     const link = data?.link
-    if (link) return ui.button({ icon: "branch-out", size: "small", variant: "ghost-muted",
-      label: "Side chat details", text: props.compact ? undefined : link.boundary ? "Side chat · Inherited history" : "Fresh side chat",
+    if (!link) return
+    const details = { icon: "branch-out", size: "small", variant: "ghost-muted", label: "Side chat details",
       help: `${inheritance(link)} · Parent: ${data.parent?.title ?? "Unavailable"} · ${data.parent?.directory === s.directory ? "Shared files" : "Check parent directory"}`,
-      onPress: () => show(s) })
+      onPress: () => show(s) } as const
+    return props.compact ? ui.iconButton({ ...details, ...toolSize })
+      : ui.button({ ...details, text: link.boundary ? "Side chat · Inherited history" : "Fresh side chat" })
   } })
 
   function recover(s: Session, r: Recovery) {
