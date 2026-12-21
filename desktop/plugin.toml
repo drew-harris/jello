@@ -11,9 +11,6 @@ capabilities = ["server-write"]
 name = "preferences"
 
 [[stores]]
-name = "tree"
-
-[[stores]]
 name = "log"
 
 [[stores]]

@@ -24,35 +24,35 @@ export async function readStack(directory: string, diffBase?: string, signal?: A
   }
   const heads = await ids(`visible_heads() & descendants(@, ${limit + 1})`, snapshot)
   if (heads.length !== 1) throw new Error(heads.length
-    ? `Multiple heads above @ (${heads.map(h => h.slice(0, 8)).join(", ")}). Select a line in JJ Tree.`
-    : `No unique head within ${limit} Changes. Use JJ Tree.`)
+    ? `Multiple heads above @ (${heads.map(h => h.slice(0, 8)).join(", ")}). Inspect the branches in JJ Log.`
+    : `No unique head within ${limit} Changes. Use JJ Log.`)
   const branch = await resolveDiffBase(opts, diffBase)
   const head = `commit_id(${heads[0]})`
   const bases = await ids(`heads(::commit_id(${branch.commitID}) & ::${head})`)
-  if (bases.length !== 1) throw new Error(`Ambiguous common ancestor (${bases.length} candidates). Use JJ Tree.`)
+  if (bases.length !== 1) throw new Error(`Ambiguous common ancestor (${bases.length} candidates). Use JJ Log.`)
   const base = bases[0]
   const revset = `commit_id(${base})..${head}`
   const { stdout } = await runJJ(["log", "--ignore-working-copy", "--no-graph", "--limit", String(limit + 1),
     "-r", revset, "-T", template], opts)
   const rows: Change[] = stdout.split("\n").filter(Boolean).map(line => JSON.parse(line))
-  if (rows.length > limit) throw new Error(`Stack exceeds ${limit} Changes. Use JJ Tree.`)
+  if (rows.length > limit) throw new Error(`Stack exceeds ${limit} Changes. Use JJ Log.`)
   const byID = new Map(rows.map(row => [row.commitID, row]))
   const stack: Stack = { base, changes: [], branch: branch.label,
     protectedNames: ["main", "master", "trunk", branch.label.split("@")[0]] }
   let id = heads[0]
   while (id !== base) {
     const row = byID.get(id)
-    if (!row || row.parents.length !== 1) throw new Error(`Non-linear history at ${id.slice(0, 8)}. Inspect merge parents in JJ Tree.`)
+    if (!row || row.parents.length !== 1) throw new Error(`Non-linear history at ${id.slice(0, 8)}. Inspect merge parents in JJ Log.`)
     stack.changes.push(row)
     id = row.parents[0]
     if (row.divergent || row.conflicting.length || boundaries(stack, row).length > 1)
-      stack.warning = "Read only: divergent Change, conflicted bookmark or multiple names. Resolve in JJ Tree."
+      stack.warning = "Read only: divergent Change, conflicted bookmark or multiple names. Inspect the changes in JJ Log."
     if (row.bookmarks.some(name => stack.protectedNames.includes(name)))
-      stack.warning = "Read only: this stack contains a protected default-branch bookmark. Inspect it in JJ Tree."
+      stack.warning = "Read only: this stack contains a protected default-branch bookmark. Inspect it in JJ Log."
   }
-  if (rows.length && !rows.some(c => c.current)) throw new Error("Working copy is outside this stack. Open JJ Tree.")
+  if (rows.length && !rows.some(c => c.current)) throw new Error("Working copy is outside this stack. Open JJ Log.")
   if (rows.length && (await ids(`parents(children(${revset}) ~ (${revset})) & (${revset})`)).length)
-    stack.warning = "Read only: other branches descend from this stack. Open JJ Tree."
+    stack.warning = "Read only: other branches descend from this stack. Open JJ Log."
   // AsyncCache starts all missing loads in microtasks. Coalesce them into one
   // command, retaining the other 249 counts when only the working copy changed.
   if (rows.length && snapshot) {

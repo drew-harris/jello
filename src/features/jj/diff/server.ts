@@ -61,7 +61,7 @@ export async function readRevisionDiff(directory: string, commitID: string, sign
     commitID: string; changeID: string; current: boolean; divergent: boolean; empty: boolean; parents: string[]
   })
   const matches = commits.filter((commit) => byChange ? commit.changeID === commitID : commit.commitID === commitID)
-  if (matches.length !== 1) throw new Error("Change not found or divergent. Reopen a specific version from JJ Tree.")
+  if (matches.length !== 1) throw new Error("Change not found or divergent. Reopen a specific version from JJ Log.")
   const original = matches[0]
   const current = commits.find((commit) => commit.current)
   // JJ Log opens a pinned comparison as two commit IDs. Even if one is
@@ -102,7 +102,7 @@ export async function readRevisionDiff(directory: string, commitID: string, sign
     const matches = result.stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as typeof original)
     const bottom = matches[0]
     if (matches.length !== 1 || (bottom.commitID !== lower && (bottom.changeID !== lower || bottom.divergent)))
-      throw new Error("Ambiguous or missing base. Select a version in JJ Tree.")
+      throw new Error("Ambiguous or missing base. Select a version in JJ Log.")
     if (comparison?.startID) {
       if (bottom.parents.length !== 1) throw new Error("Range must start at a single-parent Change.")
       const ancestry = await runJJ(["log", "--ignore-working-copy", "--no-graph", "--limit", "2", "-r",

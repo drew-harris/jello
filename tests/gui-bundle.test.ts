@@ -43,6 +43,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       return children
     }
     const ui = { row: node, frame: node, col: node, box: node, field: node, segmented: node, diffView: node,
+      dragItem: node, dropZone: node,
       button: (props: Options) => {
         if (props.icon) assert.ok(props.text, "use a centered iconButton for icon-only actions")
         return node(props)
@@ -114,7 +115,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
           async SelectAsync(spec: Options) { choices = spec.options; return pick },
           Close() { dialog = "" }, async ConfirmAsync() { confirmations++; return confirm } },
         Workspace: { Relative: (file: string) => file.replace(/^\/work\//, "") },
-        Layout: { Focus(key: string) { focused = key }, RegionFocused: () => true, OpenPanel: (id: string, p?: Options) => { tab = p?.instance ?? id },
+        Layout: { Focus(key: string) { focused = key }, OpenPanel: (id: string, p?: Options) => { tab = p?.instance ?? id },
           PanelSidebar: () => ({ side: "end" }), MovePanelSidebar(side: string) { assert.equal(side, "end"); placements++ } },
         Server: {
           Connected: signal, OnEvent: () => signal,
@@ -140,8 +141,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
               log: { commits: logRows, hasMore: false }, logPreview: { patch }, logRebase: { rebased: true },
               overview: { text: "Working copy", revisions: [revision, { ...revision, current: false, depth: 1, immutable: true }],
                 lines: { modified: 7, added: 3, deleted: 0 } },
-              tree: { commits: [{ ...revision, changeID: revision.fullChangeID, changeIDPrefix: "k", parents: [], author: "Drew" }] },
-              worktreeSessions: { worktreeSessions: [] },
+              stack: { changes: [{ ...logRows[0], bookmarks: [], added: 3, removed: 1 }],
+                base: logRows[1].commitID, branch: "main", protectedNames: ["main"] },
               revisionFiles: [{ path: "src/main.ts", status: "added" }],
               diff: { revision, patch: "patch", workingCopySource: true },
               diffContext: { patch: `diff --git a/${path} b/${path}\n+contents\n` },
@@ -201,13 +202,16 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       return JSON.stringify(panels.get(id)!.render(view, { sessionId: s.id, active: true, width, height: 550, instance: tab }))
     }
     const drain = async () => { while (tasks.length) await tasks.shift()!() }
-    panel("jj")
+    assert.equal(panels.has("jj"), false)
+    assert.equal(panels.get("jj-log")!.fallback, true)
+    assert.doesNotMatch(toml, /name = "tree"/)
+    panel("stack")
     await drain()
-    assert.match(panel("jj"), /Revision history.*main.*Drew.*First revision/)
-    controls.find(c => c.key === "jello-history")!.onKey({ keyName: "l" })
-    panel("jj")
+    assert.match(panel("stack"), /First revision/)
+    controls.find(c => c.text === "JJ Log")!.onPress()
+    assert.equal(tab, "jj-log")
     await drain()
-    assert.match(panel("jj"), /1 changed file.*file-document.*src\/main.ts/)
+    assert.match(panel("stack"), /1 changed file.*file-document.*src\/main.ts/)
     controls.find(c => c.help === "Open diff · src/main.ts")!.onPress()
     assert.match(tab, /^jj-diff\/change\//)
     panel("jj-diff")
@@ -342,10 +346,14 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(calls.filter(c => c.endsWith("/document")).length, 2)
 
     // Drive the actual bundled JJ Log with a controllable timer and RPC.
-    assert.equal(commands.get("jj.open")!.bind, "mod+shift+j")
+    assert.equal(commands.get("jj.log")!.bind, "mod+shift+j")
     assert.equal(commands.get("jj.log")!.slash.name, "jjui")
-    commands.get("jj.log")!.run()
-    assert.equal(tab, "jj-log")
+    for (const name of ["jj", "tree", "jjui"]) {
+      tab = ""
+      const command = [...commands.values()].find(c => c.slash?.name === name)!
+      command.run()
+      assert.equal(tab, "jj-log")
+    }
     const log = (width = 920) => panel("jj-log", width)
     const key = async (keyName: string) => {
       const frame = controls.find(c => c.key === "jello-log")!

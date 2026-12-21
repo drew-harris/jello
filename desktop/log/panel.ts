@@ -35,8 +35,10 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
   const twice = doublePress()
   const focus = () => Layout.Focus("jello-log")
   const show = () => { Layout.OpenPanel("jj-log"); task.defer(focus) }
-  ctx.AddCommand({ id: "jj.log", title: "Open JJ Log", group: "JJ", section: "session",
-    requiresSession: true, editable: true, slash: { name: "jjui" }, run: show })
+  const command = { title: "Open JJ Log", group: "JJ", section: "session", requiresSession: true, run: show } as const
+  ctx.AddCommand({ ...command, id: "jj.log", bind: "mod+shift+j", editable: true, slash: { name: "jjui" } })
+  for (const name of ["jj", "tree"])
+    ctx.AddCommand({ ...command, id: `jj.log.${name}`, hidden: true, slash: { name } })
   const get = (s: Session) => {
     const stored = store.Get(s.id)
     return stored.directory === s.directory ? { ...start, ...stored } : { ...start, directory: s.directory }
@@ -58,7 +60,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
   }
   const keyFor = (revset: string) => `jj:log:${JSON.stringify(revset)}`
   ctx.AddPanel({ id: "jj-log", title: "JJ Log", description: "Explore revisions, preview patches and compare snapshots",
-    icon: "outline-list-changelog", wide: true, width: 920,
+    icon: "outline-list-changelog", wide: true, width: 920, fallback: true,
     mobile: { title: "JJ Log", icon: "outline-list-changelog", order: 50, kind: "menu" },
     onFocus(props) {
       const s = Sessions.Routed()

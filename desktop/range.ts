@@ -62,7 +62,7 @@ export function setupRange(h: Host, open: OpenDiff) {
           ])
         }),
       ]),
-      option("Open JJ Tree", () => { Popover.Close(); Layout.OpenPanel("jj") }),
+      option("Open JJ Log", () => { Popover.Close(); Layout.OpenPanel("jj-log") }),
     ])
   } })
   return (session: Session, target: DiffTarget) => ui.row({ key: "jello-range", align: "center", gap: 4,

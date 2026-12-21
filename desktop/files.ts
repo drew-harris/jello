@@ -15,7 +15,6 @@ export function files(h: Host, s: Session, row: TreeCommit, open: OpenDiff) {
   const q = h.read<ChangedFile[]>(s, "files:" + row.commitID,
     () => h.jj(s, "revisionFiles", { commitID: row.commitID }), 0)
   const data = q.data
-  const height = (data?.length ? Math.min(data.length * 24, 240) : 20) + (data ? 21 : 0) + 12
   const render = () => ui.frame({ w: "full", pl: 10, mb: 8, pb: 4, border: "border-weak", borderSides: [0, 0, 0, 1] }, [
     feedback(q, "Loading files…"),
     data && ui.text(fileCount(data.length), { size: 10, color: "text-weak", py: 4 }),
@@ -30,5 +29,5 @@ export function files(h: Host, s: Session, row: TreeCommit, open: OpenDiff) {
         ])
       } }) : null,
   ])
-  return { render, height, version: [row.commitID, q.version, q.error, q.pending] }
+  return { render, version: [row.commitID, q.version, q.error, q.pending] }
 }

@@ -37,8 +37,7 @@ for workspace configuration. The existing `jjDiffBase`, `jjStackPrefix`,
 
 | Action | How |
 | --- | --- |
-| JJ Tree | `/tree`, `/jj`, **⌘⇧J** or the panel menu. Double-click a change or press **d** for its diff. Click the graph or ⌘-click the row for files. Right-click for change actions. |
-| JJ Log | `/jjui` or **JJ Log** in the panel menu. Browse revisions and preview patches side by side. Press **?** for searchable actions. |
+| JJ Log | `/jjui`, `/jj`, `/tree`, **⌘⇧J** or **JJ Log** in the panel menu. Browse revisions and preview patches side by side. Press **d** for the full diff or **?** for searchable actions. |
 | Stack | `/stack` or **⌘⌥J**. Drag a bookmark heading onto a change, select a group, or Shift-click the second endpoint of a range. |
 | Commit | `/commit` or **Commit** in the bottom bar. Review the working files, enter a message and press **⌘Enter**. |
 | JJ Diff | Use the range picker above the revision. Press **?** to search [JJ Diff shortcuts](#jj-diff), or ⌘-click a working-copy file to peek at its source. |

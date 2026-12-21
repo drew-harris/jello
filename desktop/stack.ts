@@ -81,7 +81,7 @@ export function setupStack(h: Host, open: OpenDiff,
           border: "border-weak", borderSides: [0, 0, 1, 0] }, [
           ui.text("Stack", { size: 12, weight: "semibold", grow: 1 }),
           busy ? small("Saving…") : q.pending && small("Loading…"),
-          button("JJ Tree", () => Layout.OpenPanel("jj")),
+          button("JJ Log", () => Layout.OpenPanel("jj-log")),
           tool("refresh", "Refresh Stack", () => q.refresh(), q.pending || busy),
           button("+ Change", () => change("insert"), disabled),
         ]),
@@ -90,7 +90,7 @@ export function setupStack(h: Host, open: OpenDiff,
         ]),
         q.error && feedback(q, ""),
         stack.warning && hint(stack.warning, "status-warning"),
-        !rows.length && hint("No Changes above the common ancestor. Start a new Change in JJ Tree."),
+        !rows.length && hint("No changes above the common ancestor. Start a new change in JJ Log."),
         ui.col({ grow: 1, w: "full", scrollY: true, px: 8, py: 4 }, [...groups(stack).flatMap(g => {
           const first = g.rows[0]
           const id = identity(first)

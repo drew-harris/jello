@@ -3,7 +3,7 @@
 The adapter is part of Jello's server plugin, with strategy ID `jello.jj`. It uses
 OpenCode's native worktree lifecycle; there is no separate workspace database or
 desktop-local filesystem implementation. Install Jello and JJ on the server that
-owns the repository. The existing JJ Tree, diff and status RPCs work in the new
+owns the repository. The existing JJ Log, diff and status RPCs work in the new
 workspace without special GUI routing.
 
 ## Defaults
