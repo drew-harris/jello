@@ -37,6 +37,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const source = `const label = "😺"; café()`
     const queries: Options[] = []
     const controls: Options[] = []
+    let placements = 0
     const node = (props: Options, children: unknown[] = []) => {
       controls.push(props)
       return children
@@ -113,7 +114,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
           async SelectAsync(spec: Options) { choices = spec.options; return pick },
           Close() { dialog = "" }, async ConfirmAsync() { confirmations++; return confirm } },
         Workspace: { Relative: (file: string) => file.replace(/^\/work\//, "") },
-        Layout: { Focus(key: string) { focused = key }, RegionFocused: () => true, OpenPanel: (id: string, p?: Options) => { tab = p?.instance ?? id } },
+        Layout: { Focus(key: string) { focused = key }, RegionFocused: () => true, OpenPanel: (id: string, p?: Options) => { tab = p?.instance ?? id },
+          PanelSidebar: () => ({ side: "end" }), MovePanelSidebar(side: string) { assert.equal(side, "end"); placements++ } },
         Server: {
           Connected: signal, OnEvent: () => signal,
           async RpcAsync(id: string, method: string, input: Record<string, string>, options: { server: string; directory: string }) {
@@ -242,6 +244,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.ok(choices.some(a => a.value === "j" && a.label === "Next file"))
     assert.equal(path, "test/main.ts")
     await reviewKey("f")
+    assert.equal(placements, 1)
+    assert.equal(controls.find(c => c.diff)!.diff, doc)
     await reviewKey("/")
     await drain()
     assert.equal(focused, "editor")

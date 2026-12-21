@@ -2,7 +2,7 @@ import ui = require("@rune/ui")
 import { diffTabID, diffTabTitle, parseDiffTabID, rangeTitle, type DiffTarget } from "../src/features/jj/diff/tab"
 import type { RevisionDiff } from "../src/features/jj/diff/server"
 import { feedback, hint, scope, type Host } from "./host"
-import { changeLabel, doublePress, instant, small, tool, totals } from "./controls"
+import { changeLabel, doublePress, small, tool, totals } from "./controls"
 import { revisionAge } from "../src/features/jj/diff/time"
 import { buildFileTree, type FileTreeNode } from "../src/features/jj/diff/tree"
 import { setupRange } from "./range"
@@ -181,7 +181,12 @@ export function setupDiff(h: Host) {
       const sidebar = prefs.files && props.width >= 385
       const filter = sidebar ? tab.filter.Text() : ""
       const patch = (update: Partial<typeof prefs>) => h.prefs.Set({ ...h.prefs.Get(), ...update })
-      const toggleFiles = () => patch({ files: !prefs.files })
+      const toggleFiles = () => {
+        // Desktop 2.6.6 commits sidebar placement instantly, even when its
+        // edge is unchanged. Keep the diff mounted so its scroll survives.
+        Layout.MovePanelSidebar(Layout.PanelSidebar().side)
+        patch({ files: !prefs.files })
+      }
       const toggleMulti = () => patch({ multi: !prefs.multi })
       const toggleContext = () => {
         tab.expanded = !tab.expanded
@@ -296,8 +301,8 @@ export function setupDiff(h: Host) {
             ]),
           ]),
           !!q.error && feedback(q, ""),
-          ui.row({ key: sidebar ? "review-with-files" : "review-only", ...instant, w: "full", grow: 1, minH: 0 }, [
-            sidebar && ui.col({ w: width, h: "full", fill: "bg-base" }, [
+          ui.row({ w: "full", grow: 1, minH: 0 }, [
+            sidebar && ui.col({ key: "tree", w: width, h: "full", fill: "bg-base" }, [
               ui.row({ w: "full", h: 40, px: 8, gap: 4, align: "center" }, [
                 ui.field({ editor: tab.filter, icon: "magnifying-glass", clearable: !!filter, placeholder: "Filter files",
                   keys: ["ArrowDown", "ArrowUp", "Enter", "Escape"], grow: 1, minW: 0 }),
@@ -305,15 +310,16 @@ export function setupDiff(h: Host) {
               ]),
               fileList(),
             ]),
-            sidebar && ui.row({ w: 5, h: "full", cursor: "col-resize", justify: "center", hover: "surface-hover",
+            sidebar && ui.row({ key: "divider", w: 5, h: "full", cursor: "col-resize", justify: "center", hover: "surface-hover",
               help: "Drag to resize file tree; double-click to reset", onDrag: e => {
                 if (e.phase !== "move") return
                 tab.width = Math.min(props.width - 240, Math.max(140, width + (e.dx ?? 0)))
                 changed.Fire()
               }, onPress: e => { if (twice(key, e)) { tab.width = 240; changed.Fire() } } },
               [ui.box({ w: 1, h: "full", fill: "border-weak" })]),
-            ui.col({ grow: 1, minW: 0, h: "full" }, [
-              ui.frame({ direction: "row", align: "center", w: "full", minH: 40, wrap: true, px: 8, py: 4, gap: 4, fill: "surface-1",
+            ui.col({ key: "diff", grow: 1, minW: 0, h: "full" }, [
+              ui.frame({ key: sidebar ? "tools" : "tools-with-tree-toggle",
+                direction: "row", align: "center", w: "full", minH: 40, wrap: true, px: 8, py: 4, gap: 4, fill: "surface-1",
                 border: "border-weak", borderSides: [0, 0, 1, 0] }, [
                 !sidebar && props.width >= 385 && tool("file-tree", "Show file tree (f)", toggleFiles),
                 tool("arrow-left", "Previous file (k)", () => choose(previous), !previous),
