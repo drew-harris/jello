@@ -3,7 +3,7 @@ import type { Span } from "../../src/features/jj/diff/words"
 export const advance = 7.8
 export const lineHeight = 24
 export const fontSize = 13
-export const padding = { pl: 12, pr: 24 }
+export const padding = { pl: 8, pr: 16 }
 const cap = 4096
 const soft = /[.([/]/
 const space = /\s/

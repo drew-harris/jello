@@ -24,7 +24,13 @@ interface Display {
 }
 
 const status = { added: "Added", deleted: "Deleted", renamed: "Moved", copied: "Copied", modified: "Modified" }
-const numberWidth = (file: PatchFile) => Math.ceil(file.digits * advance + 16)
+const stripeWidth = 3
+const numberPadding = { pl: 6, pr: 4 }
+const numberWidth = (file: PatchFile) => Math.ceil(file.digits * advance) + numberPadding.pl + numberPadding.pr
+// Keep context and edits aligned within a file. Added and deleted files
+// only have one set of line numbers, even in a unified diff.
+const bothNumbers = (file: PatchFile, split = false) => !split && !single(file)
+const gutterWidth = (file: PatchFile, split: boolean) => stripeWidth + (bothNumbers(file, split) ? 2 : 1) * numberWidth(file)
 const anchorHeight = .125
 const measureHeight = 16_384
 let sequence = 0
@@ -333,8 +339,7 @@ export class DiffView {
   private measure(row: Line, side: Side) {
     const split = this.selection.rows.split, width = this.width ?? 600
     const cell = split && !single(row.file) ? (width - 1) / 2 : width
-    const gutter = 3 + (split ? 1 : 2) * numberWidth(row.file)
-    return new LineLayout(text(row, side), cell - gutter - padding.pl - padding.pr)
+    return new LineLayout(text(row, side), cell - gutterWidth(row.file, split) - padding.pl - padding.pr)
   }
 
   private dragText(row: Line, index: number, side: Side, layout: LineLayout, e: UiEvent, focus?: () => void) {
@@ -383,13 +388,13 @@ export class DiffView {
       const bar = context ? undefined : add ? p.added : p.removed
       const number = (column: Side) => ui.row({
         key: split ? "n" : column === "old" ? "no" : "nn", w: numberW, minH: 24,
-        px: 8, justify: "end", align: "start", cursor: "pointer", fill: split ? fill : undefined,
+        ...numberPadding, justify: "end", align: "start", cursor: "pointer", fill: split ? fill : undefined,
         onDrag: e => this.drag(index, column, e, focus),
       }, [
         row[column] !== undefined && ui.text(String(row[column]), { ...font,
           color: selected ? p.ink.plain : bar ?? "text-faint" }),
       ])
-      const stripe = ui.box({ key: "bar", w: 3, fill: bar })
+      const stripe = ui.box({ key: "bar", w: stripeWidth, fill: bar })
       const layout = this.measure(row, side)
       const span = !split || side === this.characters.range?.side ? this.characters.span(row, index) : undefined
       const body = code(row, side, layout, p, fill, changes[side], span,
@@ -402,9 +407,9 @@ export class DiffView {
       return ui.row({ key: split ? side : "line", w: split ? undefined : "full", grow: split ? 1 : undefined,
         minW: 0, minH: 24, align: "stretch", role: "listitem", label, fill, hover: p.hover, hoverGroup: true }, [
         cursor && ui.box({ pin: { top: 0, right: 0, left: 0, bottom: 0 }, border: "border-focus", borderWidth: 1 }),
-        ...(split ? [stripe, number(side)] : [
+        ...(bothNumbers(file, split) ? [
           ui.row({ key: "gutter", fill, align: "stretch" }, [stripe, number("old"), number("new")]),
-        ]),
+        ] : [stripe, number(side)]),
         body.node,
       ])
     }
@@ -488,7 +493,7 @@ export class DiffView {
           ])
         }
         if (row.type === "note") return ui.row({ w: "full", h: 40, align: "center", onPress: () => this.clearText(),
-          pl: 15 + (split ? 1 : 2) * numberWidth(row.file) }, [ui.text(row.text, small)])
+          pl: gutterWidth(row.file, split) + padding.pl }, [ui.text(row.text, small)])
         return this.line(row, index, p, props)
       },
     })

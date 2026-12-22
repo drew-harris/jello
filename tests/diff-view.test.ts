@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
-import { LineLayout } from "../desktop/diff/layout"
+import { LineLayout, padding } from "../desktop/diff/layout"
 import { Rows, text, type Line } from "../desktop/diff/rows"
 import { hunkCenter, HunkScroll, PageScroll } from "../desktop/diff/scroll"
 import { Selection } from "../desktop/diff/selection"
@@ -210,11 +210,11 @@ test("text drags across virtual rows copy raw source, skipping opposite-side cha
     const line = rows.at(i) as Line
     selection.down(i, "new", text(line, "new"), measure(line, "new"), x, 4, shift)
   }
-  down(2, 12)
-  selection.move(rows, new Map(), 51, 100, measure)
+  down(2, padding.pl)
+  selection.move(rows, new Map(), padding.pl + 39, 100, measure)
   selection.up()
   assert.equal(selection.copy(rows), "a\tb.c\n// note\nconst")
-  down(8, 28, true)
+  down(8, padding.pl + 16, true)
   selection.up()
   assert.equal(selection.copy(rows), "a\tb.c\n// note\nconst item = 2\ntail\nla")
   assert.ok(selection.hover(rows, "old"))
@@ -235,13 +235,13 @@ test("wrap, tab and grapheme positions map to raw UTF-16 carets", () => {
   assert.equal(line.slice(2, 5), "b.\u200bc")
   const wrapped = new LineLayout("red green blue", 80)
   assert.equal(wrapped.height, 48)
-  assert.equal(wrapped.hit(19, 26), 11)
+  assert.equal(wrapped.hit(padding.pl + 7, 26), 11)
   assert.deepEqual(wrapped.boxes({ start: 0, end: 14 }), [
-    { left: 12, top: 0, w: 78 }, { left: 12, top: 24, w: 31.2 },
+    { left: padding.pl, top: 0, w: 78 }, { left: padding.pl, top: 24, w: 31.2 },
   ])
   for (const value of ["é", "👨🏻‍💻", "🇳🇱"]) {
     const layout = new LineLayout(value, 100)
-    for (let x = 12; x < 30; x++) assert.ok([0, value.length].includes(layout.hit(x, 12)))
+    for (let x = padding.pl; x < padding.pl + 18; x++) assert.ok([0, value.length].includes(layout.hit(x, 12)))
   }
   const truncated = new LineLayout("x".repeat(4095) + "🐈", 800)
   assert.equal(truncated.limit, 4095)

@@ -107,7 +107,7 @@ function fileHeader(lines: string[]) {
     : status === "renamed" || status === "copied" ? "File moved without changes"
     : status === "added" || status === "deleted" ? "Empty file"
     : oldMode && newMode && oldMode !== newMode ? "File mode changed" : "No changes"
-  const file: PatchFile = { path: to || from, status, added: 0, removed: 0, digits: 3, note, hunks: [] }
+  const file: PatchFile = { path: to || from, status, added: 0, removed: 0, digits: 2, note, hunks: [] }
   return file
 }
 

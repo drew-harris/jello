@@ -7,6 +7,7 @@ import { revisionAge } from "../src/features/jj/diff/time"
 import { buildFileTree, type FileTreeNode } from "../src/features/jj/diff/tree"
 import { setupRange } from "./range"
 import { setupSource } from "./source"
+import { loadingDiff } from "./diff/loading"
 import { DiffView } from "./diff/view"
 import { parsePatch, type PatchFile } from "../src/features/jj/diff/patch"
 import type { PatchSource } from "../src/features/jj/diff/syntax"
@@ -196,7 +197,12 @@ export function setupDiff(h: Host) {
         ui.col({ w: "full", h: "full" }, [
           ui.frame({ key: "jello-review", w: "full", h: "full", focusable: true, keys, onKey }, children),
         ])
-      if (!data) return frame(["r"], () => { if (!q.pending) q.refresh() }, [feedback(q, "Loading revision diff…")])
+      const width = Math.min(tab.width, Math.max(120, props.width - 250))
+      const sidebar = prefs.files && props.width >= 385
+      if (!data) return frame(["r"], () => { if (!q.pending) q.refresh() }, [
+        q.pending ? loadingDiff(props.width, sidebar ? width : 0, prefs.split, view.reducedMotion, h.ctx.services.Theme)
+          : feedback(q, ""),
+      ])
       const { revision: r, files, tree, paths, baseCommitID } = data
       // A git patch contains only the context supplied by JJ. Fetch the full
       // file lazily, pinned to the same snapshots, and keep the patch visible.
@@ -210,8 +216,6 @@ export function setupDiff(h: Host) {
         if (!full) throw new Error("No file context available.")
         return full
       }, 0) : undefined
-      const width = Math.min(tab.width, Math.max(120, props.width - 250))
-      const sidebar = prefs.files && props.width >= 385
       const filter = sidebar ? tab.filter.Text() : ""
       const patch = (update: Partial<typeof prefs>) => h.prefs.Set({ ...h.prefs.Get(), ...update })
       const toggleFiles = () => {

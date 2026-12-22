@@ -108,8 +108,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       changeIDPrefix: "klm"[i], description: ["First revision", "Second revision", "Third revision"][i],
       author: "Drew", parents: i === 0 ? ["b".repeat(40)] : [], immutable: i === 2,
     }))
-    const patch = [["one.ts", "contents of one.ts"], ["interaction.blood", "pub struct User {"]].map(([p, line]) =>
-      `diff --git a/${p} b/${p}\nnew file mode 100644\n@@ -0,0 +1 @@\n+${line}\n`).join("")
+    const patch = "diff --git a/one.ts b/one.ts\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-contents of one.ts\n" +
+      "diff --git a/interaction.blood b/interaction.blood\nnew file mode 100644\n@@ -0,0 +1 @@\n+pub struct User {\n"
     let confirm = false, confirmations = 0
     let pause: Promise<void> | undefined
     module.exports({
@@ -237,11 +237,26 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.match(panel("stack"), /1 changed file.*file-document.*src\/main.ts/)
     controls.find(c => c.help === "Open diff · src/main.ts")!.onPress()
     assert.match(tab, /^jj-diff\/change\//)
-    panel("jj-diff")
+    const skeleton = () => controls.find(c => c.key === "diff-loading")
+    const beam = () => controls.find(c => c.gradient && c.angle === 90)!
+    assert.doesNotMatch(panel("jj-diff"), /Loading revision diff/)
+    assert.equal(skeleton()!.role, "status")
+    assert.equal(skeleton()!.label, "Loading revision diff")
     assert.ok(controls.some(c => c.key === "jello-review" && c.focusable), "focus target exists during the initial read")
+    assert.equal(controls.find(c => c.key === "diff-loading-tree")!.w, 240)
+    assert.ok(controls.some(c => c.key === "diff-loading-border" && c.clip && c.h === 2))
+    assert.equal(beam().loop, "slide:1.5:3:0")
+    assert.equal(beam().pin.left, -beam().w)
+    assert.equal(beam().pin.left + 3 * beam().w, 720, "the light clears the far edge before looping")
+    view.reducedMotion = true
+    panel("jj-diff", 350)
+    assert.ok(!controls.some(c => c.key === "diff-loading-tree" || c.loop))
+    assert.equal(beam().pin.left + beam().w / 2, 175, "reduced motion centers the stationary accent")
+    view.reducedMotion = false
     await drain()
     assert.equal(focused, "jello-review")
     assert.match(panel("jj-diff"), /@ working copy.*src.*main.ts.*test.*main.ts/)
+    assert.equal(skeleton(), undefined)
     await drain()
     const lists = () => controls.filter(c => c.label === "Diff" && c.role === "list")
     const headers = () => controls.filter(c => c.key === "file-header")
@@ -249,6 +264,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const shown = () => controls.filter(c => c.key === "text" && c.parts)
       .map(c => c.parts.map((p: Options) => p.text).join("").replaceAll("\u200b", ""))
     const hasSplit = () => controls.some(c => c.key === "n" && c.onDrag)
+    const numbers = () => controls.filter(c => (c.key === "no" || c.key === "nn") && c.onDrag)
     const viewer = () => controls.find(c => c.key?.startsWith("jello-diff:"))!
     const assertInstantFile = () => {
       assert.equal(viewer().enter, "scale spring:0.001", "use the instant viewer transition without a slide or fade")
@@ -276,6 +292,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const firstVisit = scroll().key
     assert.equal(path(), "src/main.ts")
     assert.deepEqual(shown(), ["old", "new", "extra"])
+    assert.deepEqual(numbers().map(c => c.key), ["no", "nn", "no", "nn", "no", "nn"],
+      "modified files keep both columns aligned across additions and deletions")
     assert.equal(lists()[0].count, 5)
     const title = () => controls.find(c => c.label?.startsWith("Open working file:"))
     title()!.onPress()
@@ -318,8 +336,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     panel("jj-diff")
     assert.ok(!controls.find(c => c.key === "jello-review")!.keys.includes("mod+c"))
     const codeCell = controls.filter(c => c.key === "code" && c.onDrag)[1]
-    codeCell.onDrag({ phase: "down", x: 20, y: 10 })
-    codeCell.onDrag({ phase: "move", x: 36, y: 65 })
+    codeCell.onDrag({ phase: "down", x: codeCell.pl + 8, y: 10 })
+    codeCell.onDrag({ phase: "move", x: codeCell.pl + 24, y: 65 })
     codeCell.onDrag({ phase: "up" })
     panel("jj-diff")
     await reviewKey("mod+c")
@@ -491,6 +509,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(calls.filter(c => c.endsWith("/diffContext")).length, 1)
     assert.equal(calls.filter(c => c.endsWith("/diff")).length, 1)
     await reviewKey("r")
+    assert.equal(skeleton(), undefined, "a refresh keeps the cached diff visible")
+    assert.equal(lists().length, 1)
     await reviewKey("r")
     await drain()
     assert.equal(calls.filter(c => c.endsWith("/diff")).length, 2)
@@ -621,6 +641,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     await load()
     assert.match(log(), /2 files/)
     assert.deepEqual(shown(), ["contents of one.ts", "pub struct User {"])
+    assert.deepEqual(numbers().map(c => c.key), ["no", "nn"], "deleted and added files each have one number column")
     const snapshot = () => controls.find(c => c.key?.startsWith("preview:"))!
     const second = snapshot()
     assert.doesNotMatch(second.enter, /fade/)
@@ -688,6 +709,9 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     await drain()
     log()
     assert.equal(path(), "interaction.blood")
+    assert.deepEqual(numbers().map(c => c.key), ["nn"])
+    const inset = controls.find(c => c.key === "bar")!.w + numbers()[0].w + controls.find(c => c.key === "code")!.pl
+    assert.equal(inset, 37, "leave the rest of the preview width for code")
     await halfPages(key, log)
     assert.equal(path(), "interaction.blood")
     assert.deepEqual(shown(), ["pub struct User {"])
