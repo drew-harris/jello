@@ -263,13 +263,13 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         { title: "Toggle preview", key: "p", icon: "eye", run: togglePreview },
         { title: "Move preview", key: "Shift+P", icon: "layout-bottom", run: position },
         { title: "Enlarge preview", key: "Ctrl+H", icon: "layout-right", run: () => setRatio(extent / span - .05) },
-        { title: "Shrink preview", key: "Ctrl+L", icon: "layout-right", run: () => setRatio(extent / span + .05) },
+        { title: "Shrink preview", icon: "layout-right", run: () => setRatio(extent / span + .05) },
         { title: "Reset split", icon: "split", run: () => setRatio(start.ratio) },
         { title: "Refresh log", key: "Ctrl+R", icon: "refresh", run: refresh },
         { title: "Back / clear mode", key: "Esc", icon: "arrow-left", run: back },
       ])
       const keys = ["j", "k", "ArrowUp", "ArrowDown", "Home", "End", "PageDown", "PageUp", "shift+j", "shift+k",
-        "ArrowRight", "ArrowLeft", "h", "l", "Enter", "p", "shift+p", "ctrl+h", "ctrl+l", "Escape", "ctrl+r",
+        "ArrowRight", "ArrowLeft", "h", "l", "Enter", "p", "shift+p", "ctrl+h", "Escape", "ctrl+r",
         "/", "shift+/", "?", "F1", "@", "shift+2", "shift+l", "b", "alt+d", "shift+d", "Space", "d",
         ...commands.flatMap(c => c.key ? [c.key] : [])]
       const keypress = async (e: UiEvent) => {
@@ -284,7 +284,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         if (key === "PageUp" || key === "PageDown") return move(at + (key === "PageDown" ? page : -page))
         if (key === "p") return togglePreview()
         if (key === "shift+p") return position()
-        if (key === "ctrl+h" || key === "ctrl+l") return setRatio(extent / span + (key === "ctrl+h" ? -.05 : .05))
+        if (key === "ctrl+h") return setRatio(extent / span - .05)
         if (key === "ctrl+r") return refresh()
         if (key === "?" || key === "shift+/" || key === "F1") return assistance()
         if (key === "/") return search()

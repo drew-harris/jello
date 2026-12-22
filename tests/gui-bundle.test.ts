@@ -371,6 +371,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.match(log(), /Reading JJ log/)
     await drain()
     assert.match(log(), /First revision.*Loading patch/)
+    assert.ok(!controls.find(c => c.key === "jello-log")!.keys.includes("ctrl+l"), "leave Ctrl+L to the composer")
     const buttons = controls.filter(c => ["Toggle preview (p)", "Jump to working copy", "New change (n)", "Revision actions"].includes(c.label))
     assert.equal(buttons.length, 4)
     assert.ok(buttons.every(c => c.w === buttons[0].w && c.h === buttons[0].h))

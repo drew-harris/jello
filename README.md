@@ -73,7 +73,7 @@ immutable, and a dotted line means a parent is outside the current view.
 | --- | --- |
 | **j / k**, **↓ / ↑** | Move through revisions or files. **Shift+J / K** follows a parent or child in the graph. **@** jumps to the working copy. |
 | **/**, **Shift+L** | Search loaded revisions locally, or edit the JJ revset. In the revset picker, use **↑ / ↓** for presets and recent queries, **Tab** to edit, **Enter** to apply. An empty revset restores the default. |
-| **p**, **Shift+P** | Toggle the preview or move it below the graph. Narrow panes stack automatically. **Ctrl+H / L** adjusts the split. |
+| **p**, **Shift+P** | Toggle the preview or move it below the graph. Narrow panes stack automatically. **Ctrl+H** enlarges the preview. Use **? → Shrink preview** to shrink it. |
 | **l / h**, **d** | Browse changed files, return to the graph, or open the selection in JJ Diff. |
 | **Space**, **Esc** | Pin a comparison base, then move to preview the difference from that snapshot. **d** opens the exact pair. **Esc** backs out of the current mode. |
 | **r** | Pick a new parent with **j / k**, then press **Enter** to review and confirm. Only the selected change moves; descendants stay behind and may be rewritten. |
