@@ -2,7 +2,7 @@ import ui = require("@rune/ui")
 import { diffTabID, diffTabTitle, parseDiffTabID, rangeTitle, type DiffTarget } from "../src/features/jj/diff/tab"
 import type { RevisionDiff } from "../src/features/jj/diff/server"
 import { feedback, hint, scope, type Host } from "./host"
-import { changeLabel, doublePress, small, tool, totals } from "./controls"
+import { changeLabel, doublePress, small, snapLayout, tool, totals } from "./controls"
 import { revisionAge } from "../src/features/jj/diff/time"
 import { buildFileTree, type FileTreeNode } from "../src/features/jj/diff/tree"
 import { setupRange } from "./range"
@@ -182,9 +182,7 @@ export function setupDiff(h: Host) {
       const filter = sidebar ? tab.filter.Text() : ""
       const patch = (update: Partial<typeof prefs>) => h.prefs.Set({ ...h.prefs.Get(), ...update })
       const toggleFiles = () => {
-        // Desktop 2.6.6 commits sidebar placement instantly, even when its
-        // edge is unchanged. Keep the diff mounted so its scroll survives.
-        Layout.MovePanelSidebar(Layout.PanelSidebar().side)
+        snapLayout(Layout)
         patch({ files: !prefs.files })
       }
       const toggleMulti = () => patch({ multi: !prefs.multi })

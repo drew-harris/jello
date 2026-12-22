@@ -2,7 +2,7 @@ import ui = require("@rune/ui")
 import type { TreeCommit, TreeHistory } from "../../src/features/jj/tree/model"
 import { graphRowID, type GraphRow } from "../../src/features/jj/tree/layout"
 import { button, feedback, hint, scope, type Host } from "../host"
-import { doublePress, instant, small, tool, toolSize } from "../controls"
+import { doublePress, instant, small, snapLayout, tool, toolSize } from "../controls"
 import type { OpenDiff } from "../diff"
 import { cursorIndex, geometry, isRoot, logView, presets, rebaseProblem, relatives, short, subject, target } from "./model"
 import { confirmRebase, help, openMenu, rowCommands, type ActionsFor } from "./commands"
@@ -86,7 +86,11 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const theme = palette(view.dark)
       const update = (patch: Partial<State> = {}) => {
         if (local !== tab || !h.current(s)) return
-        if (Object.keys(patch).length) store.Set(s.id, { ...get(s), ...patch })
+        if (Object.keys(patch).length) {
+          const current = get(s)
+          if (patch.preview !== undefined && patch.preview !== current.preview) snapLayout(Layout)
+          store.Set(s.id, { ...current, ...patch })
+        }
         changed.Fire()
       }
       const { revset, limit } = saved
@@ -401,16 +405,20 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         ui.frame({ key: "jello-log", w: "full", h: "full", focusable: true,
           fill: "bg-base", keys: [...new Set(keys)], onKey: keypress }, [
           toolbar(), banner && mode(),
-          showPreview ? ui.col({ key: splitKey, ...instant, w: "full", grow: 1, minH: 0 }, [
-            ui.splitPane({ key: "log-preview", w: "full", grow: 1, minH: 0, label: "Resize preview",
+          ui.col({ key: splitKey, ...instant, w: "full", grow: 1, minH: 0 }, [
+            showPreview ? ui.splitPane({ key: "log-preview", w: "full", grow: 1, minH: 0, label: "Resize preview",
               dir: direction, size: extent, minSize, maxSize,
               onResize: e => { if (e.size !== undefined) setRatio(e.size / span) } }, [
               list(),
               previewPane(previewRow, base, held ?? displayed, file, theme, vertical && bodyHeight - extent < 320,
                 copy, () => files(previewRow), () => diff(previewRow, file?.path), () => preview.retry(patch.key),
                 selected && relatives(rows, selected, true).length ? () => related(true) : undefined),
+            ]) : ui.col({ key: "log-preview", w: "full", grow: 1, minH: 0 }, [
+              // Match splitPane's first child so hiding the divider and
+              // preview preserves the list's identity and scroll position.
+              ui.col({ key: "split-first", w: "full", grow: 1, minH: 0 }, [list()]),
             ]),
-          ]) : list(),
+          ]),
           footer(),
         ]),
       ]))

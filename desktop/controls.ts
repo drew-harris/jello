@@ -7,6 +7,12 @@ export const small = (text: string, color: Color = "text-weak") =>
 // non-opacity transition shorter than one frame settles the whole subtree.
 export const instant = { enter: "scale spring:0.001", exit: "none" }
 
+// Desktop 2.6.6 makes the current layout transaction instant when placing
+// the sidebar. Reuse its current edge so no placement preference changes.
+export function snapLayout(layout: LayoutService) {
+  layout.MovePanelSidebar(layout.PanelSidebar().side)
+}
+
 // Keep the existing hit area. A regular button reserves a gap after its
 // leading icon even when there's no text, shifting it off center.
 export const toolSize = { w: 40, h: 24, size: "small" } as const
