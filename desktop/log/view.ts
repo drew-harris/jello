@@ -6,6 +6,7 @@ import { button, hint } from "../host"
 import { changeLabel, instant, small, tool, totals } from "../controls"
 import { isRoot, short, subject } from "./model"
 import type { Preview } from "./preview"
+import type { PatchFile } from "../../src/features/jj/diff/patch"
 
 export const rowHeight = 50
 const center = rowHeight / 2
@@ -148,7 +149,7 @@ function meter(t: Pick<DiffTotals, "added" | "removed">, width: number) {
   ])
 }
 
-export function fileRow(file: DiffFile, selected: boolean, width: number, theme: Palette, onPress: UiHandler) {
+export function fileRow(file: PatchFile, selected: boolean, width: number, theme: Palette, onPress: UiHandler) {
   const name = file.path.split("/").pop()!
   const kind = file.status[0]?.toUpperCase() || "M"
   return ui.row({ w: "full", h: 43, align: "center", px: 12, gap: 8, label: file.path, onPress,
@@ -164,19 +165,19 @@ export function fileRow(file: DiffFile, selected: boolean, width: number, theme:
   ])
 }
 
-export function previewPane(c: TreeCommit, base: TreeCommit | undefined, data: Preview, file: DiffFile | undefined,
-  theme: Palette, compact: boolean, copy: (text: string) => void, files: () => void, diff: () => void,
+export function previewPane(c: TreeCommit, base: TreeCommit | undefined, data: Preview, file: PatchFile | undefined,
+  theme: Palette, compact: boolean, width: number, copy: (text: string) => void, files: () => void, diff: () => void,
   retry: () => void, parent?: () => void) {
-  const doc = data.doc
-  const counts = doc?.Totals()
+  const { doc } = data
+  const counts = file ?? doc?.counts
   const label = `${data.files.length} file${data.files.length === 1 ? "" : "s"}`
   const id = (text: string, color: Color) => ui.row({ ...hover, radius: 4, pad: 3, gap: 4,
     align: "center", help: `Copy ${text}`, onPress: () => copy(text) }, [
     ui.text(text.slice(0, 8), { color, mono: true, size: 12, weight: "semibold" }),
     ui.icon("copy", { size: 11, color: "icon-weak" }),
   ])
-  // Swap the heading, totals and native diff together at full opacity.
-  const snapshot = [c.commitID, base?.commitID, file?.path, !!data.pending]
+  // Keep the revision heading mounted between files.
+  const snapshot = [c.commitID, base?.commitID, !!file, !!data.pending]
   return ui.col({ key: `preview:${JSON.stringify(snapshot)}`, ...instant,
     grow: 1, minW: 0, minH: 0, clip: true, fill: "bg-weak" }, [
     ui.col({ w: "full", px: headerSpacing.px, py: 6, gap: 4 }, [
@@ -208,8 +209,7 @@ export function previewPane(c: TreeCommit, base: TreeCommit | undefined, data: P
       ]),
       ui.box({ grow: 1 }), totals(counts), meter(counts, 54),
     ]),
-    doc && ui.diffView({ key: `log:${data.key}:${file?.path ?? ""}`, grow: 1, minH: 0, w: "full",
-      diff: doc, mode: "unified", list: false }),
+    doc?.render({ file, width }),
     !data.pending && !data.error && !doc && ui.col({ grow: 1, w: "full", justify: "center", align: "center", gap: 8 }, [
       ui.icon("cube", { size: 22, color: "icon-weak" }),
       hint(base ? "Identical file contents" : isRoot(c) ? "Root revision" : "Empty change"),

@@ -3,6 +3,7 @@ import { Status } from "./rpc.ts"
 import { readOverview, readStatus } from "./status.ts"
 import { commit } from "./commit.ts"
 import { readDiffContext, readRevisionDiff } from "./diff/server.ts"
+import { withSyntax } from "./diff/highlight.ts"
 import { readChangedFiles } from "./changed-files.ts"
 import { readTree } from "./tree/server.ts"
 import { readLog, readLogPreview, rebaseLogChange } from "./log/server.ts"
@@ -39,7 +40,7 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     diffContext: async (input, context) => {
       const { directory, commitID, path, baseCommitID } = input as { directory: string; commitID: string; path: string; baseCommitID?: string }
-      return readDiffContext(directory, commitID, path, context.signal, baseCommitID)
+      return withSyntax(await readDiffContext(directory, commitID, path, context.signal, baseCommitID), context.signal)
     },
     gitPush: async (input, context) => {
       const { directory, commitID } = input as { directory: string; commitID: string }
@@ -98,7 +99,7 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     logPreview: async (input, context) => {
       const { directory, commitID, baseCommitID } = input as { directory: string; commitID: string; baseCommitID?: string }
-      return readLogPreview(directory, commitID, context.signal, baseCommitID)
+      return withSyntax(await readLogPreview(directory, commitID, context.signal, baseCommitID), context.signal)
     },
     logRebase: async (input, context) => {
       const { directory, commitID, destinationID } = input as { directory: string; commitID: string; destinationID: string }
@@ -119,7 +120,8 @@ export async function setupJJ(ctx: Plugin.Context) {
         directory: string; commitID?: string; changeID?: string; knownCommitID?: string; againstMain?: boolean; knownBaseCommitID?: string
       }
       if (commitID && changeID) throw new Error("Supply a commit ID or change ID, not both.")
-      return readRevisionDiff(directory, changeID ?? commitID ?? "", context.signal, knownCommitID, { againstMain, knownBaseCommitID, diffBase, startID, baseID })
+      return withSyntax(await readRevisionDiff(directory, changeID ?? commitID ?? "", context.signal, knownCommitID,
+        { againstMain, knownBaseCommitID, diffBase, startID, baseID }), context.signal)
     },
     commit: async (input, context) => {
       const { directory, message } = input as { directory: string; message: string }

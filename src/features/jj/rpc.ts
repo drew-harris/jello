@@ -92,7 +92,7 @@ export const Status = Rpc.define({
         }, required: ["directory", "commitID", "path"], additionalProperties: false,
       },
       output: {
-        type: "object", properties: { patch: { type: "string" } }, required: ["patch"], additionalProperties: false,
+        type: "object", properties: { patch: { type: "string" }, syntax: { type: "string" } }, required: ["patch"], additionalProperties: false,
       },
     },
     gitPush: {
@@ -252,7 +252,7 @@ export const Status = Rpc.define({
         }, required: ["directory", "commitID"], additionalProperties: false,
       },
       output: {
-        type: "object", properties: { patch: { type: "string" } }, required: ["patch"], additionalProperties: false,
+        type: "object", properties: { patch: { type: "string" }, syntax: { type: "string" } }, required: ["patch"], additionalProperties: false,
       },
     },
     logRebase: {
@@ -319,7 +319,7 @@ export const Status = Rpc.define({
       },
       output: {
         type: "object",
-        properties: { patch: { type: "string" }, revision: revisionSchema, workingCopySource: { type: "boolean" },
+        properties: { patch: { type: "string" }, syntax: { type: "string" }, revision: revisionSchema, workingCopySource: { type: "boolean" },
           baseCommitID: { type: "string" }, baseBranch: { type: "string" }, unchanged: { type: "boolean" } },
         required: ["patch", "revision"],
         additionalProperties: false,

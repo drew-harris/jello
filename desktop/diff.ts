@@ -1,20 +1,25 @@
 import ui = require("@rune/ui")
 import { diffTabID, diffTabTitle, parseDiffTabID, rangeTitle, type DiffTarget } from "../src/features/jj/diff/tab"
 import type { RevisionDiff } from "../src/features/jj/diff/server"
-import { button, feedback, hint, scope, type Host } from "./host"
-import { changeLabel, doublePress, small, snapLayout, tool, totals } from "./controls"
+import { feedback, hint, scope, type Host } from "./host"
+import { changeLabel, doublePress, instant, small, snapLayout, tool, totals } from "./controls"
 import { revisionAge } from "../src/features/jj/diff/time"
 import { buildFileTree, type FileTreeNode } from "../src/features/jj/diff/tree"
 import { setupRange } from "./range"
 import { setupSource } from "./source"
+import { DiffView } from "./diff/view"
+import { parsePatch, type PatchFile } from "../src/features/jj/diff/patch"
+import type { PatchSource } from "../src/features/jj/diff/syntax"
 
 type Review = Omit<RevisionDiff, "patch"> & {
-  doc?: DiffDocument
-  files: DiffFile[]
+  doc?: DiffView
+  files: PatchFile[]
+  active?: PatchFile
+  focused: boolean
   tree: FileTreeNode[]
   paths: string[]
-  hunks: Map<string, { count: number; patch(index: number): string }>
-  hunk?: { index: number; doc: DiffDocument }
+  filtered?: { query: string; paths: string[] }
+  hunk?: number
 }
 interface ReviewTab {
   filter: Editor
@@ -22,36 +27,10 @@ interface ReviewTab {
   width: number
   expanded: boolean
   collapsed: Set<string>
+  treeVersion: number
   context?: string
 }
 export type OpenDiff = (s: Session, target: DiffTarget) => void
-
-// FromPatch preserves patch order, including renames and binary files. Reuse
-// Rune's decoded paths and keep the original header and line numbers intact.
-function indexHunks(patch: string, files: DiffFile[]): Review["hunks"] {
-  const hunks: Review["hunks"] = new Map()
-  let start = 0
-  for (const file of files) {
-    const next = patch.indexOf("\ndiff --git ", start)
-    const end = next < 0 ? patch.length : next + 1
-    const section = patch.slice(start, end)
-    start = end
-    const offsets: number[] = []
-    for (const match of section.matchAll(/\n@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/g)) offsets.push(match.index + 1)
-    if (!offsets.length) continue
-    const header = section.slice(0, offsets[0])
-    hunks.set(file.path, {
-      count: offsets.length,
-      patch: index => header + section.slice(offsets[index], offsets[index + 1]),
-    })
-  }
-  return hunks
-}
-
-function clearHunk(data: Review) {
-  data.hunk?.doc.Close()
-  data.hunk = undefined
-}
 
 // JJ's patch order can differ from the folder-first order in the sidebar.
 function fileOrder(nodes: FileTreeNode[]): string[] {
@@ -66,16 +45,20 @@ function fileOrder(nodes: FileTreeNode[]): string[] {
   return paths
 }
 
-function navigation(paths: string[], filter: string, active?: string | null) {
+function navigation(data: Review, filter: string) {
+  const active = data.active?.path
   const query = filter.toLowerCase()
-  const matches = query ? paths.filter(path => path.toLowerCase().includes(query)) : paths
+  // A scroll renders several frames. Filter a large tree only while typing.
+  if (query && data.filtered?.query !== query)
+    data.filtered = { query, paths: data.paths.filter(path => path.toLowerCase().includes(query)) }
+  const matches = query ? data.filtered!.paths : data.paths
   const index = active ? matches.indexOf(active) : -1
   const previous = matches[index < 0 ? matches.length - 1 : index - 1]
   return { matches, index, previous, next: matches[index + 1] }
 }
 
 export function setupDiff(h: Host) {
-  const { Dialog, Diff, Layout, Sessions, System, Toast } = h.ctx.services
+  const { Dialog, Layout, Sessions, System, Toast, Workspace } = h.ctx.services
   const source = setupSource(h)
   const requested = new Map<string, string>()
   const changed = h.ctx.CreateSignal()
@@ -83,9 +66,17 @@ export function setupDiff(h: Host) {
   const twice = doublePress()
   const focus = () => Layout.Focus("jello-review")
   function select(tab: ReviewTab, data: Review, path: string, keepFilter = false) {
-    clearHunk(data)
-    data.doc?.Focus(path)
-    for (const folder of tab.collapsed) if (path.startsWith(folder + "/")) tab.collapsed.delete(folder)
+    const file = data.files.find(f => f.path === path)
+    if (!file) return
+    snapLayout(Layout)
+    data.hunk = undefined
+    data.active = file
+    data.focused = true
+    data.doc?.expand(file)
+    for (const folder of tab.collapsed) if (path.startsWith(folder + "/")) {
+      tab.collapsed.delete(folder)
+      tab.treeVersion++
+    }
     if (!keepFilter) focus()
     changed.Fire()
   }
@@ -99,11 +90,11 @@ export function setupDiff(h: Host) {
       }
       const data = h.peek<Review>(s, "jj:" + id)
       if (!data?.doc) return
-      const { matches, index, previous, next } = navigation(data.paths, filter.Text(), data.doc.Active())
+      const { matches, index, previous, next } = navigation(data, filter.Text())
       const match = key === "ArrowDown" ? next : key === "ArrowUp" ? previous : matches[Math.max(index, 0)]
       if (match) select(tab, data, match, key !== "Enter")
     })
-    const tab: ReviewTab = { filter, connection, width: 240, expanded: false, collapsed: new Set() }
+    const tab: ReviewTab = { filter, connection, width: 240, expanded: false, collapsed: new Set(), treeVersion: 0 }
     return tab
   }
   const open: OpenDiff = (s, target) => {
@@ -121,7 +112,7 @@ export function setupDiff(h: Host) {
   const picker = setupRange(h, open)
   function query(s: Session, id: string, target: DiffTarget) {
     return h.read<Review>(s, "jj:" + id, async old => {
-      const { patch, ...update } = await h.jj<RevisionDiff>(s, "diff", {
+      const { patch, syntax, ...update } = await h.jj<RevisionDiff & PatchSource>(s, "diff", {
         ...(target.changeID ? { changeID: target.changeID } : { commitID: target.commitID }),
         ...(target.againstMain && { againstMain: true }),
         ...(target.startID && { startID: target.startID }),
@@ -132,16 +123,16 @@ export function setupDiff(h: Host) {
         Object.assign(old, update)
         return old
       }
-      const doc = patch ? Diff.FromPatch(patch) : undefined
-      const files = doc?.Files() ?? []
+      const doc = await DiffView.load(h.ctx, { patch, syntax })
+      const files = doc?.files ?? []
       const tree = buildFileTree(files.map(f => ({ name: f.path })))
       const paths = fileOrder(tree)
-      const path = requested.get(scope(s) + id) || old?.doc?.Active() || paths[0]
-      if (path && doc) doc.Focus(path)
-      return { ...update, doc, files, tree, paths, hunks: indexHunks(patch, files) }
+      const path = requested.get(scope(s) + id) || old?.active?.path
+      const active = files.find(f => f.path === path) ?? files.find(f => f.path === paths[0])
+      return { ...update, doc, files, tree, paths, active, focused: true }
     }, value => target.commitID && !target.changeID && target.baseID && /^[0-9a-f]+$/.test(target.baseID) ? 0
       : value?.revision.current || target.startID || target.baseID || target.againstMain ? 3 : 0,
-    value => { clearHunk(value); value.doc?.Close() })
+    value => value.doc?.stopScroll())
   }
 
   h.ctx.AddPanel({
@@ -187,12 +178,17 @@ export function setupDiff(h: Host) {
       const tab = tabs.get(key) ?? create(s, id)
       tabs.set(key, tab)
       const file = requested.get(key)
-      if (data && doc && file) {
+      if (data && file) {
         requested.delete(key)
-        clearHunk(data)
-        task.defer(() => { if (q.data?.doc === doc) doc.Focus(file) })
+        data.hunk = undefined
+        const requestedFile = data.files.find(f => f.path === file)
+        if (requestedFile) {
+          data.active = requestedFile
+          data.focused = true
+          doc?.expand(requestedFile)
+        }
       }
-      const active = doc?.Active() ?? data?.paths[0]
+      const active = data?.active?.path
       const prefs = h.prefs.Get()
       // Desktop replaces the root key. Keep the focus target mounted under it
       // even while a remote diff is loading.
@@ -209,10 +205,11 @@ export function setupDiff(h: Host) {
       if (tab.context && tab.context !== contextKey) h.drop(s, tab.context)
       tab.context = contextKey
       const context = contextKey ? h.read(s, contextKey, async () => {
-        const { patch } = await h.jj<{ patch: string }>(s, "diffContext", { commitID: r.commitID, path: active, baseCommitID })
-        if (!patch) throw new Error("No file context available.")
-        return Diff.FromPatch(patch)
-      }, 0, handle => handle.Close()) : undefined
+        const { patch, syntax } = await h.jj<PatchSource>(s, "diffContext", { commitID: r.commitID, path: active, baseCommitID })
+        const [full] = (await parsePatch(patch, () => task.wait(), syntax)).files
+        if (!full) throw new Error("No file context available.")
+        return full
+      }, 0) : undefined
       const width = Math.min(tab.width, Math.max(120, props.width - 250))
       const sidebar = prefs.files && props.width >= 385
       const filter = sidebar ? tab.filter.Text() : ""
@@ -222,30 +219,33 @@ export function setupDiff(h: Host) {
         patch({ files: !prefs.files })
       }
       const toggleMulti = () => {
-        clearHunk(data)
+        if (view.reducedMotion) snapLayout(Layout)
+        data.focused = false
         patch({ multi: !prefs.multi })
       }
       const toggleContext = () => {
-        clearHunk(data)
         tab.expanded = !tab.expanded
         changed.Fire()
       }
       const choose = (path?: string) => {
         if (path && doc && q.data?.doc === doc && tabs.get(key) === tab && h.current(s)) select(tab, data, path)
       }
-      // Rune doesn't route its built-in hunk shortcuts to custom documents.
-      // Keep the full view cached and open just the selected hunk locally.
-      const hunks = active ? data.hunks.get(active) : undefined
-      const hunk = data.hunk
+      const openFile = (path: string) => {
+        if (!h.current(s) || tabs.get(key) !== tab || q.data !== data) return
+        if (files.find(f => f.path === path)?.status === "deleted") return Toast.Info("This file was deleted.")
+        Workspace.OpenFile(s.id, path)
+      }
+      const hunks = data.active?.hunks ?? []
+      const position = data.hunk ?? -1
+      const hunk = hunks[position]
+      // Keep the viewer and hunk position when expanded context arrives.
+      const current = context?.data ?? data.active
       const showHunk = (index?: number) => {
         if (q.data !== data || tabs.get(key) !== tab || !h.current(s)) return
-        if (index === undefined) clearHunk(data)
-        else {
-          if (!hunks || index < 0 || index >= hunks.count) return
-          const preview = Diff.FromPatch(hunks.patch(index))
-          clearHunk(data)
-          data.hunk = { index, doc: preview }
-        }
+        if (index !== undefined && !hunks[index]) return
+        if ((index === undefined) !== (data.hunk === undefined)) snapLayout(Layout)
+        data.hunk = index
+        if (current && index !== undefined) doc?.expand(current)
         changed.Fire()
         focus()
       }
@@ -263,18 +263,19 @@ export function setupDiff(h: Host) {
         System.CopyText(text)
         Toast.Success("Copied to clipboard")
       }
-      const { matches, index, previous, next } = navigation(paths, filter, active)
+      const { matches, index, previous, next } = navigation(data, filter)
       const actions = [
         { keys: ["l", "ArrowRight"], title: "Next file", run: () => choose(next), disabled: !next },
         { keys: ["h", "ArrowLeft"], title: "Previous file", run: () => choose(previous), disabled: !previous },
-        { keys: ["j"], title: "Next hunk", run: () => showHunk(hunk ? hunk.index + 1 : 0),
-          disabled: !hunks || hunk?.index === hunks.count - 1 },
-        { keys: ["k"], title: "Previous hunk", run: () => showHunk(hunk ? hunk.index - 1 : (hunks?.count ?? 0) - 1),
-          disabled: !hunks || hunk?.index === 0 },
+        { keys: ["j"], title: "Next hunk", run: () => showHunk(position + 1),
+          disabled: position === hunks.length - 1 },
+        { keys: ["k"], title: "Previous hunk", run: () => showHunk(hunk ? position - 1 : hunks.length - 1),
+          disabled: !hunks.length || position === 0 },
+        ...(doc?.scrollActions(view.reducedMotion) ?? []).map(a => ({ keys: [a.key], title: a.title, run: a.run })),
         { keys: ["g"], title: "First file", run: () => choose(matches[0]), disabled: !matches.length },
         { keys: ["shift+g"], title: "Last file", run: () => choose(matches[matches.length - 1]), disabled: !matches.length },
         { keys: ["/"], title: "Filter files", run: search },
-        hunk ? { keys: ["Escape"], title: "Show full diff", run: () => showHunk() }
+        hunk ? { keys: ["Escape"], title: "Dismiss hunk counter", run: () => showHunk() }
           : { keys: ["Escape"], title: "Clear file filter", run: () => { tab.filter.SetText(""); focus() }, disabled: !filter },
         { keys: ["f"], title: "Toggle file tree", run: toggleFiles, disabled: props.width < 385 },
         { keys: ["t"], title: "Switch unified / split", run: () => patch({ split: !prefs.split }) },
@@ -302,11 +303,8 @@ export function setupDiff(h: Host) {
         if (picked && h.current(s) && tabs.get(key) === tab && q.data === data) await run(picked)
       }
       const mode = prefs.split ? "split" : "unified"
-      // Rune applies split/unified layout after mounting each native document.
-      // Track its version so the next frame renders every row of the new layout.
-      const version = JSON.stringify([key, q.version, q.pending, q.error, doc?.Version(), active, r.current, data.workingCopySource,
-        hunk?.index, hunk?.doc.Version(), contextKey, context?.version, context?.data?.Version(), context?.pending, context?.error,
-        tab.filter.Version(), h.prefs.Version(), changed.Version(), props.width])
+      changed.Version()
+      const version = JSON.stringify([key, q.version, active, data.workingCopySource, filter, tab.treeVersion, width])
       function fileList() {
         const rows: { node: FileTreeNode; depth: number }[] = []
         // Reuse the sorted tree while stepping through filtered results.
@@ -328,14 +326,17 @@ export function setupDiff(h: Host) {
             const status = f?.status
             const kind = status === "added" ? "A" : status === "deleted" ? "D" : status === "renamed" ? "R" : "M"
             return ui.row({ w: "full", align: "center", h: 28, pl: 12 + Math.min(8, depth) * 12, pr: 12, gap: 7,
-              selected: node.path === active, radius: 5, hover: "surface-hover", help: node.path,
+              selected: node.path === active, radius: 5, hover: "surface-hover",
+              help: f ? `${node.path} · Double-click to open working file` : node.path,
               onPress: e => {
                 if (f) {
                   if (e.mod && data?.workingCopySource) return source(s!, f.path, 1)
+                  if (twice(`${key}:${f.path}`, e)) return openFile(f.path)
                   return choose(f.path)
                 }
                 if (filter) return
                 if (!tab.collapsed.delete(node.path)) tab.collapsed.add(node.path)
+                tab.treeVersion++
                 changed.Fire()
               } }, [
               f ? ui.icon(`file:${node.name}`, { size: 16 })
@@ -345,9 +346,19 @@ export function setupDiff(h: Host) {
             ])
           } })
       }
-      return view.Memo("review", version, () =>
-        frame([...help, ...actions.flatMap(a => a.keys)].filter(k => k !== "Escape" || filter || hunk),
-          ({ keyName = "" }) => help.includes(keyName) ? assistance() : run(keyName), [
+      // Desktop's DiffDocument.Focus shows just the chosen file, even in
+      // multi-file mode. Toggling the mode releases that explicit focus.
+      const all = prefs.multi && !data.focused
+      const viewer = doc?.render({ split: prefs.split, width: props.width - (sidebar ? width + 5 : 0),
+        file: all ? undefined : current, reducedMotion: view.reducedMotion,
+        center: current && hunk ? { file: current, hunk } : undefined,
+        openFile: prefs.multi ? undefined : openFile, focus })
+      const diffKeys = doc?.keys() ?? []
+      const keys = [...help, ...actions.flatMap(a => a.keys)].filter(k => k !== "Escape" || filter || hunk)
+      return frame([...new Set([...keys, ...diffKeys])], ({ keyName = "" }) => {
+        if (diffKeys.includes(keyName)) return doc?.key(keyName)
+        return help.includes(keyName) ? assistance() : run(keyName)
+      }, [
           ui.frame({ w: "full", px: 12, pt: 5, pb: 8, gap: 4, fill: "surface-1", border: "border-weak", borderSides: [0, 0, 1, 0] }, [
             ui.row({ w: "full", align: "center", gap: 6 }, [picker(s, target), data.baseBranch && small(`vs ${data.baseBranch}`),
               ui.box({ grow: 1 }), tool("help", "Actions and shortcuts (?)", assistance)]),
@@ -355,7 +366,9 @@ export function setupDiff(h: Host) {
               ui.row({ help: "Copy change ID (Shift+Y)", hover: "surface-hover", radius: 3, onPress: () => copy(r.changeID8) },
                 [changeLabel(r.changeID, r.changeID8.slice(r.changeID.length), "text-interactive", 12)]),
               r.current && small("@ working copy", "text-interactive"), small(revisionAge(r.timestamp)),
-              ui.box({ grow: 1 }), doc && totals(doc.Totals()),
+              ui.box({ grow: 1 }),
+              context?.pending && ui.text("Loading unchanged lines…", { size: 11, color: "text-weak", shrink: true, truncate: true }),
+              doc && totals(doc.counts),
             ]),
             ui.col({ w: "full", maxH: 120, scrollY: true }, [
               ui.text(r.description.trimEnd() || "No description", { size: 12, wrap: true, selectable: true }),
@@ -369,7 +382,7 @@ export function setupDiff(h: Host) {
                   keys: ["ArrowDown", "ArrowUp", "Enter", "Escape"], grow: 1, minW: 0 }),
                 tool("file-tree", "Hide file tree (f)", toggleFiles),
               ]),
-              fileList(),
+              view.Memo("review-files", version, fileList),
             ]),
             sidebar && ui.row({ key: "divider", w: 5, h: "full", cursor: "col-resize", justify: "center", hover: "surface-hover",
               help: "Drag to resize file tree; double-click to reset", onDrag: e => {
@@ -378,7 +391,7 @@ export function setupDiff(h: Host) {
                 changed.Fire()
               }, onPress: e => { if (twice(key, e)) { tab.width = 240; changed.Fire() } } },
               [ui.box({ w: 1, h: "full", fill: "border-weak" })]),
-            ui.col({ key: "diff", grow: 1, minW: 0, h: "full" }, [
+            ui.col({ key: "diff", grow: 1, minW: 0, h: "full", clip: true }, [
               ui.frame({ key: sidebar ? "tools" : "tools-with-tree-toggle",
                 direction: "row", align: "center", w: "full", minH: 40, wrap: true, px: 8, py: 4, gap: 4, fill: "surface-1",
                 border: "border-weak", borderSides: [0, 0, 1, 0] }, [
@@ -397,15 +410,14 @@ export function setupDiff(h: Host) {
                   { id: "split", icon: "split", label: "Split diff (t)" },
                 ], onChange: e => patch({ split: e.value === "split" }) }),
               ]),
-              hunk && hunks && ui.row({ w: "full", align: "center", px: 12, gap: 8 }, [
-                small(`Hunk ${hunk.index + 1} of ${hunks.count}`), button("Show full diff (Esc)", () => showHunk()),
+              hunk && ui.row({ key: "hunk", ...instant, w: "full", h: 24, align: "center", px: 12 }, [
+                small(`Hunk ${position + 1}/${hunks.length}`),
               ]),
-              !hunk && context && feedback(context, "Loading unchanged lines…"),
-              doc ? ui.diffView({ key, diff: hunk?.doc ?? context?.data ?? doc, mode, expand: !hunk && !!context?.data, list: false,
-                file: prefs.multi ? undefined : active, w: "full", grow: 1 }) : hint("This revision has no file changes."),
+              !!context?.error && feedback(context, ""),
+              viewer ?? hint("This revision has no file changes."),
             ]),
           ]),
-        ]))
+        ])
     },
   })
   return { open, source }

@@ -14,7 +14,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const manifest = join(root, pkg.exports["./gui-experimental"])
     await build(gui(dirname(manifest)))
     const toml = await readFile(manifest, "utf8")
-    assert.match(toml, /capabilities = \["server-write"\]/)
+    assert.match(toml, /capabilities = \["server-write", "windows"\]/,
+      "the packaged diff viewer needs Windows.ParentBounds and Windows.Displays for display scale")
     const entry = toml.match(/^entry = "(.*)"$/m)![1]
     const code = await readFile(join(dirname(manifest), entry), "utf8")
     assert.ok(Buffer.byteLength(code) < 2 * 1024 * 1024)
@@ -25,15 +26,14 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const delayed = new Map<() => Promise<void>, number>()
     const s = { id: "ses_parent", serverId: "remote", directory: "/work" }
     type Options = Record<string, any>
-    let reviewVersion = ""
-    const view = { reducedMotion: false, Memo: (key: string, version: string, f: () => unknown) => {
-      if (key === "review") reviewVersion = version
-      return f()
-    } }
+    const openedFiles: string[][] = []
+    const view = { reducedMotion: false, Memo: (_key: string, _version: string, f: () => unknown) => f() }
     const panels = new Map<string, Options>()
     const dialogs = new Map<string, Options>()
     let dialog = ""
     let focused = ""
+    let composerBlur: ((focused: boolean) => void) | undefined
+    const logOpens: string[] = []
     let pick = ""
     let choices: Options[] = []
     const copied: string[] = []
@@ -46,7 +46,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       controls.push(props)
       return children
     }
-    const ui = { row: node, frame: node, col: node, box: node, field: node, segmented: node, diffView: node,
+    const ui = { row: node, frame: node, col: node, box: node, field: node, segmented: node,
       dragItem: node, dropZone: node,
       button: (props: Options) => {
         if (props.icon) assert.ok(props.text, "use a centered iconButton for icon-only actions")
@@ -59,15 +59,23 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       canvas: node, splitPane: node, text: String, icon: String, rich: (parts: Options[], props: Options) => {
         controls.push({ ...props, parts })
         return parts.map(p => p.text).join("")
-      }, virtualList: (props: Options) =>
-        Array.from({ length: props.count }, (_, i) => props.renderRow(i)) }
+      }, virtualList: (props: Options) => {
+        controls.push(props)
+        return Array.from({ length: props.count }, (_, i) => props.renderRow(i))
+      } }
     runInNewContext(code, {
-      module, task: { signal: new AbortController().signal, defer: (f: () => Promise<void>) => tasks.push(f),
+      module, task: { signal: new AbortController().signal,
+        defer(f: () => Promise<void>) { tasks.push(f); return f },
+        wait: async () => 1 / 60,
         delay(seconds: number, run: () => Promise<void>) {
           if (seconds < 1) delayed.set(run, seconds)
           return run
         },
-        cancel: (run: () => Promise<void>) => delayed.delete(run),
+        cancel(run: () => Promise<void>) {
+          delayed.delete(run)
+          const i = tasks.indexOf(run)
+          if (i >= 0) tasks.splice(i, 1)
+        },
       },
       require(id: string) {
         if (id === "@opencode/plugin") return { defineWindow: (fn: unknown) => fn }
@@ -86,47 +94,45 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const revision = { current: true, depth: 0, changeID: "k", changeID8: "kkkkkkkk", fullChangeID: "k".repeat(32),
       commitID: "a".repeat(40), description: "First revision", bookmarks: ["main"], timestamp: new Date().toISOString() }
     let tab = ""
-    let path = "src/main.ts"
     const mainHeader = "diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n"
     const first = "@@ -1 +1 @@\n-old\n+new\n"
     const last = "@@ -34,0 +35 @@ function main()\n+extra\n\\ No newline at end of file\n"
     const reviewPatch = "diff --git a/README.md b/README.md\nold mode 100644\nnew mode 100755\n"
       + mainHeader + first + last
       + "diff --git a/test/main.ts b/test/main.ts\n--- a/test/main.ts\n+++ b/test/main.ts\n@@ -1 +0,0 @@\n-test\n"
-    const doc = { Files: () => ["README.md", "src/main.ts", "test/main.ts"].map(path => ({ path, status: "modified" })),
-      Active: () => path, Focus: (p: string) => { path = p }, Version: () => 1, Totals: () => ({ added: 3, removed: 1 }), Close() {} }
     const errors: string[] = []
     const commands = new Map<string, Options>()
     const logCalls: Options[] = []
-    const logDocs = new Set<object>()
     const logRows = ["a", "b", "c"].map((letter, i) => ({
       ...revision, current: i === 0, commitID: letter.repeat(40), changeID: "klm"[i].repeat(32),
       changeIDPrefix: "klm"[i], description: ["First revision", "Second revision", "Third revision"][i],
       author: "Drew", parents: i === 0 ? ["b".repeat(40)] : [], immutable: i === 2,
     }))
-    const patch = ["one.ts", "two.ts"].map(p => `diff --git a/${p} b/${p}\n+contents\n`).join("")
-    const fromPatch = (text: string) => {
-      if (text === reviewPatch) return doc
-      const files = Array.from(text.matchAll(/^diff --git a\/(\S+)/gm), m => ({
-        path: m[1], status: "added", added: 1, removed: 0,
-      }))
-      const handle = { ...doc, text, version: 1, Version() { return this.version },
-        Files: () => files, Close() { assert.ok(logDocs.delete(handle)) } }
-      logDocs.add(handle)
-      return handle
-    }
+    const patch = [["one.ts", "contents of one.ts"], ["interaction.blood", "pub struct User {"]].map(([p, line]) =>
+      `diff --git a/${p} b/${p}\nnew file mode 100644\n@@ -0,0 +1 @@\n+${line}\n`).join("")
     let confirm = false, confirmations = 0
     let pause: Promise<void> | undefined
     module.exports({
       services: {
         Store: { Value: store, SessionValue: store },
         App: { VisibilityChanged: signal }, Sessions: { Routed: () => s, Get: () => s, SetOwner() {} },
-        Theme: { IsDark: () => true }, Diff: { FromPatch: fromPatch },
+        Theme: { IsDark: () => true, Current: () => ({ id: "oc-2" }), Resolve: () => "#3b5cf6ff", Font: () => "OpenMono" },
+        Windows: { ParentBounds: () => ({ scale: 2 }) },
         Dialog: { Open: (id: string) => { dialog = id }, IsOpen: (id: string) => id === dialog,
           async SelectAsync(spec: Options) { choices = spec.options; return pick },
           Close() { dialog = "" }, async ConfirmAsync() { confirmations++; return confirm } },
-        Workspace: { Relative: (file: string) => file.replace(/^\/work\//, "") },
-        Layout: { Focus(key: string) { focused = key }, OpenPanel: (id: string, p?: Options) => { tab = p?.instance ?? id },
+        Workspace: { Relative: (file: string) => file.replace(/^\/work\//, ""),
+          OpenFile: (sessionId: string, file: string) => openedFiles.push([sessionId, file]) },
+        Composer: { Focused: () => focused === "prompt", FocusChanged: { Once(callback: (focused: boolean) => void) {
+          composerBlur = callback
+          return { Disconnect() { composerBlur = undefined } }
+        } } },
+        Layout: { Focus(key: string) { focused = key },
+          OpenPanel: (id: string, p?: Options) => {
+            tab = p?.instance ?? id
+            if (id === "jj-log") logOpens.push(p?.mode ?? "open")
+          },
+          PanelState: (id: string) => tab === id ? "visible" : "listed", RegionFocused: () => false,
           PanelSidebar: () => ({ side: "end" }), MovePanelSidebar(side: string) { assert.equal(side, "end"); placements++ } },
         Server: {
           Connected: signal, OnEvent: () => signal,
@@ -140,6 +146,11 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
             if (method === "quote") {
               assert.equal(input.sessionID, s.id)
               return { ok: true, json: { output: { start: 2, end: 2, text: source } } }
+            }
+            if (id === "jello.artifacts" && method === "diff") {
+              assert.equal(input.sessionID, s.id)
+              assert.equal(input.path, "src/main.ts")
+              return { ok: true, json: { output: { patch: mainHeader + first + last, head: revision.commitID, commitID: revision.commitID } } }
             }
             assert.equal(input.directory, "/work")
             if (method === "lookup" || method === "hover") queries.push(input)
@@ -156,7 +167,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
                 base: logRows[1].commitID, branch: "main", protectedNames: ["main"] },
               revisionFiles: [{ path: "src/main.ts", status: "added" }],
               diff: { revision, patch: reviewPatch, workingCopySource: true },
-              diffContext: { patch: `diff --git a/${path} b/${path}\n+contents\n` },
+              diffContext: { patch: `diff --git a/${input.path} b/${input.path}\n@@ -1,34 +1,35 @@\n-old\n+new\n` +
+                " context\n".repeat(33) + "+extra\n\\ No newline at end of file\n" },
               document: { queryable: true, text: `// demo\n${source}` },
               hover: { text: "function café(): void" },
               lookup: { locations: [{ path: "/work/src/definition.ts", line: 0, character: 0 }] },
@@ -231,10 +243,53 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(focused, "jello-review")
     assert.match(panel("jj-diff"), /@ working copy.*src.*main.ts.*test.*main.ts/)
     await drain()
-    assert.equal(controls.find(c => c.diff)!.file, "src/main.ts")
-    controls.find(c => c.help === "test/main.ts")!.onPress({})
+    const lists = () => controls.filter(c => c.label === "Diff" && c.role === "list")
+    const headers = () => controls.filter(c => c.key === "file-header")
+    const path = () => headers()[0].label.split(",")[0]
+    const shown = () => controls.filter(c => c.key === "text" && c.parts)
+      .map(c => c.parts.map((p: Options) => p.text).join("").replaceAll("\u200b", ""))
+    const hasSplit = () => controls.some(c => c.key === "n" && c.onDrag)
+    const viewer = () => controls.find(c => c.key?.startsWith("jello-diff:"))!
+    const assertInstantFile = () => {
+      assert.equal(viewer().enter, "scale spring:0.001", "use the instant viewer transition without a slide or fade")
+      assert.equal(viewer().exit, "none")
+    }
+    const scroll = () => controls.find(c => c.key?.startsWith("scroll:diff-rows:"))!
+    const anchor = () => controls.find(c => c.key?.startsWith("diff-anchor:"))
+    const halfPages = async (press: (key: string) => Promise<string>, render: () => string) => {
+      const id = viewer().key
+      const edge = () => anchor()!.pin.top + anchor()!.scrollToIndex * .125
+      controls.find(c => c.key === "diff-height")!.onScroll({ maxY: 16384 - 320 })
+      scroll().onScroll({ y: 210, maxY: 700 })
+      await press("ctrl+d")
+      await drain()
+      render()
+      assert.equal(edge(), 370 + 320 - .125, "reveal the bottom edge half a viewport down")
+      scroll().onScroll({ y: 370, maxY: 700 })
+      await press("ctrl+u")
+      await drain()
+      render()
+      assert.equal(edge(), 210, "return to the original top edge")
+      assert.equal(viewer().key, id, "scroll the displayed diff without changing the selection")
+      scroll().onScroll({ y: 210, maxY: 700 })
+    }
+    const firstVisit = scroll().key
+    assert.equal(path(), "src/main.ts")
+    assert.deepEqual(shown(), ["old", "new", "extra"])
+    assert.equal(lists()[0].count, 5)
+    const title = () => controls.find(c => c.label?.startsWith("Open working file:"))
+    title()!.onPress()
+    assert.deepEqual(openedFiles, [[s.id, "src/main.ts"]])
+    const clickTestFile = () => controls.find(c => c.help?.startsWith("test/main.ts ·"))!.onPress({})
+    const beforeClick = placements
+    clickTestFile()
     panel("jj-diff")
-    assert.equal(controls.find(c => c.diff)!.file, "test/main.ts")
+    assert.equal(path(), "test/main.ts")
+    assert.equal(placements, beforeClick + 1, "snap the layout on a tree selection")
+    assertInstantFile()
+    assert.equal(openedFiles.length, 1, "a single tree click still selects the diff")
+    clickTestFile()
+    assert.deepEqual(openedFiles[1], [s.id, "test/main.ts"])
     const reviewKey = async (keyName: string, width = 720) => {
       const frame = controls.find(c => c.key === "jello-review")!
       assert.ok(frame.keys.includes(keyName), keyName)
@@ -242,37 +297,81 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       return panel("jj-diff", width)
     }
     await reviewKey("h")
-    assert.equal(path, "src/main.ts")
-    const shown = () => controls.find(c => c.diff)!.diff
-    assert.match(await reviewKey("j"), /Hunk 1 of 2/)
-    assert.equal(shown().text, mainHeader + first)
-    const initialLayout = reviewVersion
-    shown().version++
+    assert.equal(path(), "src/main.ts")
+    assert.equal(placements, beforeClick + 2, "keyboard navigation also snaps the layout")
+    assertInstantFile()
+    assert.notEqual(scroll().key, firstVisit, "a revisit gets a fresh onScroll extent from Rune")
+    const doc = lists()[0].key
+    const gutter = controls.filter(c => c.key === "nn")[1]
+    gutter.onDrag({ phase: "down" })
+    gutter.onDrag({ phase: "move", y: 65 })
+    gutter.onDrag({ phase: "up" })
     panel("jj-diff")
-    assert.notEqual(reviewVersion, initialLayout, "invalidate when Rune applies the hunk layout")
-    assert.match(await reviewKey("j"), /Hunk 2 of 2/)
-    assert.equal(shown().text, mainHeader + last)
-    const end = shown()
-    await reviewKey("j")
-    assert.equal(shown(), end, "stop at the last hunk")
-    await reviewKey("k")
-    assert.equal(shown().text, mainHeader + first)
-    assert.equal(path, "src/main.ts")
-    await reviewKey("Escape")
-    assert.equal(shown(), doc)
-    assert.equal(logDocs.size, 0, "release hunk previews")
-    await reviewKey("k")
-    assert.equal(shown().text, mainHeader + last)
-    await reviewKey("shift+g")
-    assert.equal(path, "README.md", "follow the folder-first sidebar order")
-    assert.equal(shown(), doc, "changing files exits hunk focus")
-    await reviewKey("j")
-    assert.equal(shown(), doc, "metadata-only changes have no hunks")
+    await reviewKey("mod+c")
+    assert.equal(copied.pop(), "new\nextra", "copy raw source from the pressed side across the gap")
+    const selectedKeys = controls.find(c => c.key === "jello-review")!.keys
+    assert.ok(!["ArrowDown", "Space", "Escape"].some(key => selectedKeys.includes(key)))
+    gutter.onDrag({ phase: "down" })
+    gutter.onDrag({ phase: "up" })
+    gutter.onDrag({ phase: "down" })
+    gutter.onDrag({ phase: "up" })
+    panel("jj-diff")
+    assert.ok(!controls.find(c => c.key === "jello-review")!.keys.includes("mod+c"))
+    const codeCell = controls.filter(c => c.key === "code" && c.onDrag)[1]
+    codeCell.onDrag({ phase: "down", x: 20, y: 10 })
+    codeCell.onDrag({ phase: "move", x: 36, y: 65 })
+    codeCell.onDrag({ phase: "up" })
+    panel("jj-diff")
+    await reviewKey("mod+c")
+    assert.equal(copied.pop(), "ew\next", "drag on code copies the selected characters across rows")
+    const banner = await reviewKey("j")
+    assert.match(banner, /Hunk 1\/2/)
+    assert.doesNotMatch(banner, /Show full diff/)
+    assert.ok(!controls.find(c => c.key === "jello-review")!.keys.includes("mod+c"))
+    assert.equal(lists()[0].key, doc)
+    assert.deepEqual(shown(), ["old", "new", "extra"])
+    assert.match(headers()[0].label, /\+2, -1/)
+    assert.doesNotMatch(viewer().enter, /slide|fade/)
+    assert.equal(tasks.length, 1)
+    lists()[0].onVisibleRows({ first: 0, last: 5 })
+    controls.find(c => c.key === "diff-height")!.onScroll({ maxY: 16384 - 321 })
+    await drain()
+    panel("jj-diff")
+    assert.equal(lists()[0].mt, 120, "center the first pair of lines even in a short file")
+    title()!.onPress()
+    assert.deepEqual(openedFiles[2], [s.id, "src/main.ts"])
+    assert.match(await reviewKey("j"), /Hunk 2\/2/)
+    assert.deepEqual(shown(), ["old", "new", "extra"])
+    assert.equal(lists()[0].key, doc)
+    assert.match(await reviewKey("j"), /Hunk 2\/2/, "stop at the last hunk")
+    assert.match(await reviewKey("k"), /Hunk 1\/2/)
+    assert.match(await reviewKey("k"), /Hunk 1\/2/, "stop at the first hunk")
+    assert.equal(tasks.length, 1, "rapid presses retarget a single scroll")
+    assert.deepEqual(shown(), ["old", "new", "extra"])
+    assert.equal(path(), "src/main.ts")
+    await reviewKey("?")
+    assert.ok(choices.some(a => a.label === "Dismiss hunk counter"))
+    assert.ok(!choices.some(a => a.label === "Show full diff"))
+    assert.doesNotMatch(await reviewKey("Escape"), /Hunk \d/)
+    assert.equal(tasks.length, 0, "dismissing the counter stops a pending scroll")
+    assert.equal(lists()[0].key, doc)
+    assert.match(await reviewKey("k"), /Hunk 2\/2/, "start at the last hunk when going backward")
+    assert.deepEqual(shown(), ["old", "new", "extra"])
+    assert.doesNotMatch(await reviewKey("shift+g"), /Hunk \d/, "changing files clears the hunk counter")
+    assert.equal(tasks.length, 0)
+    assert.equal(path(), "README.md", "follow the folder-first sidebar order")
+    assertInstantFile()
+    assert.match(await reviewKey("j"), /File mode changed/, "metadata-only changes have no hunks")
     await reviewKey("l")
-    assert.equal(path, "README.md")
+    assert.equal(path(), "README.md")
+    view.reducedMotion = true
+    panel("jj-diff")
     await reviewKey("g")
+    assertInstantFile()
+    view.reducedMotion = false
+    panel("jj-diff")
     await reviewKey("ArrowRight")
-    assert.equal(path, "test/main.ts")
+    assert.equal(path(), "test/main.ts")
     await reviewKey("ArrowLeft")
     await reviewKey("y")
     await reviewKey("shift+y")
@@ -281,10 +380,11 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     await reviewKey("?")
     assert.ok(choices.some(a => a.value === "l" && a.label === "Next file"))
     assert.ok(choices.some(a => a.value === "j" && a.label === "Next hunk"))
-    assert.equal(path, "test/main.ts")
+    assert.equal(path(), "test/main.ts")
+    const beforeTree = placements
     await reviewKey("f")
-    assert.equal(placements, 1)
-    assert.equal(controls.find(c => c.diff)!.diff, doc)
+    assert.equal(placements, beforeTree + 1)
+    assert.deepEqual(shown(), ["test"])
     await reviewKey("/")
     await drain()
     assert.equal(focused, "editor")
@@ -298,59 +398,120 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     filter.SetText("TS")
     assert.doesNotMatch(panel("jj-diff"), /README\.md/)
     filter.press("ArrowUp")
-    assert.equal(path, "src/main.ts")
+    panel("jj-diff")
+    assert.equal(path(), "src/main.ts")
+    assertInstantFile()
     assert.equal(focused, "editor")
     filter.press("Enter")
     assert.equal(focused, "jello-review")
     panel("jj-diff")
     await reviewKey("l")
     await reviewKey("l")
-    assert.equal(path, "test/main.ts", "navigation stays inside the filter")
-    assert.match(await reviewKey("j"), /Hunk 1 of 1/)
-    assert.match(shown().text, /@@ -1 \+0,0 @@\n-test\n$/)
+    assert.equal(path(), "test/main.ts", "navigation stays inside the filter")
+    assert.match(await reviewKey("j"), /Hunk 1\/1/)
+    assert.deepEqual(shown(), ["test"])
+    assert.match(headers()[0].label, /\+0, -1/)
     await reviewKey("Escape")
-    assert.equal(filter.Text(), "TS", "leaving a hunk preserves the filter")
+    assert.equal(filter.Text(), "TS", "dismissing the hunk counter preserves the filter")
     await reviewKey("Escape")
     assert.equal(filter.Text(), "")
     await reviewKey("l")
-    assert.equal(path, "README.md")
+    assert.equal(path(), "README.md")
     panel("jj-diff", 350)
     pick = "src/main.ts"
     await reviewKey("/")
-    assert.equal(path, "src/main.ts", "narrow panels use the file picker")
+    assert.equal(path(), "src/main.ts", "narrow panels use the file picker")
     await reviewKey("o")
     assert.equal(dialog, "source")
     dialog = ""
     assert.match(await reviewKey("e"), /Loading unchanged lines/)
+    const beforeContext = viewer().key
+    assert.match(await reviewKey("j"), /Hunk 1\/2/)
+    assert.deepEqual(shown(), ["old", "new", "extra"], "the patch stays usable during a context read")
+    await drain()
+    assert.match(panel("jj-diff"), /Hunk 1\/2/)
+    assert.equal(viewer().key, beforeContext, "remote context replaces rows in the same viewer")
+    assert.deepEqual(shown(), ["old", "new", ...Array(33).fill("context"), "extra"])
+    const expanded = lists()[0].key
+    assert.match(await reviewKey("j"), /Hunk 2\/2/)
+    assert.equal(lists()[0].key, expanded)
+    assert.equal(shown().length, 36, "navigating original hunks retains all expanded context")
     await drain()
     panel("jj-diff")
-    assert.ok(controls.find(c => c.diff)!.expand)
-    const expanded = shown()
+    assert.ok(anchor(), "the last original edit in the merged hunk requests a scroll")
+    scroll().onScroll({ y: 0, maxY: 717 })
+    panel("jj-diff")
+    assert.ok(anchor(), "an extent-only event must not drop a pending scroll")
+    scroll().onScroll({ y: 717, maxY: 717 })
+    panel("jj-diff")
+    assert.equal(anchor(), undefined)
+    await reviewKey("k")
+    assert.equal(controls.find(c => c.key === "scroll-bar")!.onDrag, undefined, "a hidden scrollbar can't start a drag")
+    const wheel = controls.find(c => c.key === "diff-wheel")!
+    wheel.onScroll({ dy: 32 })
+    wheel.onScroll({ dy: 10 })
+    assert.equal(tasks.length, 0, "wheel input stops the active hunk scroll")
+    panel("jj-diff")
+    assert.equal(anchor()!.pin.top + anchor()!.scrollToIndex * .125, 675, "keep all wheel deltas from the same frame")
+    assert.ok(!controls.some(c => c.key === "diff-wheel"), "subsequent scrolling is handled natively")
+    scroll().onScroll({ y: 675, maxY: 717 })
+    viewer().onHover({ entered: true })
     await reviewKey("j")
-    assert.equal(shown().text, mainHeader + first)
+    controls.find(c => c.key === "scroll-bar")!.onDrag({ phase: "down", y: 270 })
+    assert.equal(tasks.length, 0, "dragging the scrollbar takes over from the hunk animation")
     await reviewKey("Escape")
-    assert.equal(shown(), expanded)
+    assert.equal(lists()[0].key, expanded)
+    await halfPages(reviewKey, () => panel("jj-diff"))
     await reviewKey("e")
     for (const keyName of ["c", "t", "f", "e"]) await reviewKey(keyName)
     await drain()
-    assert.equal(controls.find(c => c.diff)!.mode, "split")
-    assert.equal(controls.find(c => c.diff)!.file, undefined)
+    assert.ok(hasSplit())
+    assert.equal(headers().length, 3)
+    assert.equal(title(), undefined, "don't open the selected path for an unrelated multi-file header")
     assert.equal(controls.some(c => c.placeholder === "Filter files"), false)
-    await reviewKey("k")
-    assert.equal(shown().text, mainHeader + last)
-    assert.equal(controls.find(c => c.diff)!.mode, "split")
+    const openRows = lists()[0]
+    headers()[1].onPress()
+    panel("jj-diff")
+    assert.ok(lists()[0].count < openRows.count)
+    assert.notEqual(lists()[0].version, openRows.version)
+    assert.deepEqual(shown(), ["test"])
+    headers()[1].onPress()
+    panel("jj-diff")
+    assert.equal(lists()[0].count, openRows.count)
+    const all = lists()[0].key
+    assert.match(await reviewKey("k"), /Hunk 2\/2/)
+    assert.equal(lists()[0].key, all)
+    assert.equal(headers().length, 3)
+    assert.deepEqual(shown(), ["old", "new", "extra", "test"])
+    assert.ok(hasSplit())
+    assert.match(await reviewKey("c"), /Hunk 2\/2/, "switching layouts keeps the current hunk")
+    assert.deepEqual(shown(), ["old", "new", "extra"])
+    assert.match(await reviewKey("c"), /Hunk 2\/2/)
+    assert.equal(headers().length, 3)
     assert.equal(calls.filter(c => c.endsWith("/diffContext")).length, 1)
     assert.equal(calls.filter(c => c.endsWith("/diff")).length, 1)
     await reviewKey("r")
     await reviewKey("r")
     await drain()
     assert.equal(calls.filter(c => c.endsWith("/diff")).length, 2)
-    assert.equal(logDocs.size, 0, "refresh releases the old hunk preview")
+    assert.doesNotMatch(panel("jj-diff"), /Hunk \d/, "a new patch clears the old counter")
     panels.get("jj-diff")!.onClose({ sessionId: s.id, instance: tab })
     filter.SetText("closed")
     filter.press("Escape")
     assert.equal(filter.Text(), "closed", "closed tabs disconnect filter shortcuts")
 
+    const card = () => {
+      controls.length = 0
+      return JSON.stringify(cards.render(view, { language: "jello-diff",
+        code: JSON.stringify({ path: "src/main.ts", scope: "pr", highlight: [35] }) }))
+    }
+    assert.match(card(), /Loading comparison/)
+    await drain()
+    assert.match(card(), /No newline at end of file/)
+    assert.deepEqual(shown(), ["old", "new", "extra"])
+    assert.equal(lists()[0].scrollToIndex, 3, "reveal the highlighted source line in split mode")
+    controls.find(c => c.label === "Copy patch")!.onPress()
+    assert.equal(copied.pop(), mainHeader + first + last)
     const quote = () => {
       controls.length = 0
       return JSON.stringify(cards.render(view, { language: "jello-quote",
@@ -416,9 +577,26 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       delayed.delete(run)
       return run()
     }
+    logOpens.length = 0
+    focused = "prompt"
+    commands.get("jj.log")!.run()
+    tab = "stack"
+    composerBlur!(false)
+    assert.equal(tab, "stack", "don't reclaim focus after the user switches panels")
+    logOpens.length = 0
+    commands.get("jj.log")!.run()
+    assert.deepEqual(logOpens, ["select"])
+    const focusLog = () => panels.get("jj-log")!.onFocus({ sessionId: s.id, restored: false })
+    focusLog()
     assert.match(log(), /Reading JJ log/)
     await drain()
+    assert.equal(focused, "jello-log")
+    composerBlur!(false)
+    assert.deepEqual(logOpens, ["select", "open"], "activate the tab strip after moving focus off the composer")
+    focusLog()
     assert.match(log(), /First revision.*Loading patch/)
+    await drain()
+    assert.equal(logCalls.length, 1, "activating the tab header doesn't refresh the log twice")
     assert.ok(!controls.find(c => c.key === "jello-log")!.keys.includes("ctrl+l"), "leave Ctrl+L to the composer")
     const buttons = controls.filter(c => ["Toggle preview (p)", "Jump to working copy", "New change (n)", "Revision actions"].includes(c.label))
     assert.equal(buttons.length, 4)
@@ -439,10 +617,10 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     await key("k")
     release()
     await stale
-    assert.equal(logDocs.size, 0)
+    assert.equal(lists().length, 0, "an abandoned request can't mount a stale diff")
     await load()
     assert.match(log(), /2 files/)
-    assert.equal(logDocs.size, 1)
+    assert.deepEqual(shown(), ["contents of one.ts", "pub struct User {"])
     const snapshot = () => controls.find(c => c.key?.startsWith("preview:"))!
     const second = snapshot()
     assert.doesNotMatch(second.enter, /fade/)
@@ -451,7 +629,9 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const split = () => controls.find(c => c.key === "log-preview")!
     const layout = () => controls.find(c => c.key?.startsWith("with-preview"))!
     const side = layout()
-    const previewDoc = controls.find(c => c.diff)!.diff
+    const previewDoc = lists()[0].key
+    await halfPages(key, log)
+    assert.deepEqual(selection(), ["selection", "highlight", "selection", "selection"])
     assert.equal(split().dir, "horizontal")
     assert.equal(side.exit, "none")
     await key("shift+p")
@@ -459,7 +639,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(split().dir, "vertical")
     assert.notEqual(below.key, side.key, "switch the whole split without interpolating the divider")
     assert.equal(below.exit, "none")
-    assert.equal(controls.find(c => c.diff)!.diff, previewDoc)
+    assert.equal(lists()[0].key, previewDoc)
     await key("shift+p")
     assert.equal(layout().key, side.key)
     log(729)
@@ -474,7 +654,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(delayed.size, 0)
     assert.doesNotMatch(await key("k"), /Loading patch/)
     assert.equal(snapshot().key, second.key, "keep the previous patch with its own heading during debounce")
-    assert.equal(controls.filter(c => c.diff).length, 1)
+    assert.equal(lists().length, 1)
     await key("j")
     assert.equal(delayed.size, 0)
     const beforeToggle = placements
@@ -484,22 +664,58 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(split().onResize, undefined)
     assert.ok(controls.some(c => c.key === "split-first"), "preserve the native split's list path while hidden")
     assert.equal(snapshot(), undefined)
+    assert.ok(!controls.find(c => c.key === "jello-log")!.keys.includes("ctrl+d"))
     assert.deepEqual(selection(), ["selection", "highlight", "selection", "selection"])
     controls.find(c => c.label === "Toggle preview (p)")!.onPress()
     log()
     assert.equal(placements, beforeToggle + 2)
     assert.equal(layout().key, side.key)
     assert.equal(split().dir, "horizontal")
-    assert.equal(controls.find(c => c.diff)!.diff, previewDoc)
+    assert.equal(lists()[0].key, previewDoc)
     assert.equal(delayed.size, 0)
+    const beforeDetail = placements
     assert.match(await key("l"), /Changed files/)
+    assert.equal(placements, beforeDetail + 1, "swap the heading, list and shortcuts together on entry")
+    const detail = snapshot().key
+    const beforeMove = placements
+    await key("j")
+    assert.equal(snapshot().key, detail, "the revision heading stays in place between files")
+    assertInstantFile()
+    await key("k")
+    assertInstantFile()
+    assert.equal(placements, beforeMove + 2, "JJ Log switches files instantly in both directions")
     await key("j")
     await drain()
     log()
-    assert.equal(controls.find(c => c.diff)!.diff.Files()[0].path, "two.ts")
-    assert.equal(logDocs.size, 2)
+    assert.equal(path(), "interaction.blood")
+    await halfPages(key, log)
+    assert.equal(path(), "interaction.blood")
+    assert.deepEqual(shown(), ["pub struct User {"])
+    const parts: Options[] = controls.find(c => c.key === "text" && c.parts)!.parts
+    const color = (token: string) => parts.find(p => p.text.trim() === token)!.color
+    assert.notEqual(color("pub"), color("User"), "Blood gets syntax colors even without server spans")
+    const beforeBack = placements
+    assert.match(await key("h"), /Revisions/)
+    assert.equal(placements, beforeBack + 1, "remove file rows before showing the graph")
+    assert.equal(lists()[0].key, previewDoc, "the full preview reuses the cached document")
+    await key("p")
+    const beforeFilesClick = placements
+    controls.find(c => c.help === "Files")!.onPress()
+    assert.match(log(), /Changed files/)
+    assert.equal(placements, beforeFilesClick + 1, "opening Files and revealing the preview use one layout change")
+    controls.find(c => c.label === "Back to log (h)")!.onPress()
+    assert.match(log(), /Revisions/)
+    assert.equal(placements, beforeFilesClick + 2)
+    view.reducedMotion = true
+    log()
+    const beforeFiles = placements
+    await key("l")
+    await key("j")
+    assertInstantFile()
     await key("h")
-    assert.equal(logDocs.size, 1)
+    assert.equal(placements, beforeFiles + 3, "reduced motion avoids remount fades in file detail")
+    view.reducedMotion = false
+    log()
     assert.equal(logCalls.length, 3)
     pause = new Promise<void>(resolve => { release = resolve })
     await key("k")
@@ -507,7 +723,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(snapshot().key, second.key)
     await load(0.185) // Slow-read timer.
     assert.match(log(), /Loading patch/)
-    assert.equal(controls.filter(c => c.diff).length, 0)
+    assert.equal(lists().length, 0)
     release()
     await pending
     assert.match(log(), /2 files/)
@@ -545,7 +761,6 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(logCalls.at(-1)!.revset, "mine() & mutable()")
     log()
     panels.get("jj-log")!.onClose({ sessionId: s.id })
-    assert.equal(logDocs.size, 0)
     assert.equal(delayed.size, 0)
     assert.deepEqual(errors, [])
   } finally {

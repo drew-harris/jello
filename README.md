@@ -23,9 +23,10 @@ Add the absolute path to this package to `plugins` in the desktop machine's
 
 Enable **Jello** under **Settings → Extensions → Plugins**. Desktop asks for
 `server-write` because the plugin creates, prompts and archives sessions and
-calls its server RPCs. Approval is tied to the GUI files; approve the new
-version when upgrading from Electron or rebuilding. Use **Reload** there if
-Desktop is still showing the previous GUI.
+calls its server RPCs. It also asks for `windows` so the diff viewer can read
+the display scale and align highlights with the text. Approval is tied to the
+GUI files; approve the new version when upgrading from Electron or rebuilding.
+Use **Reload** there if Desktop is still showing the previous GUI.
 
 For remote projects also install the package on the server that owns the
 checkout. The server needs `jj` (0.47.1+ for Stack and worktrees) and Node.js
@@ -57,8 +58,12 @@ fences render native cards. Use `jello_references` for actual IDs. For example:
 {"path":"desktop/init.ts","startLine":1,"endLine":6,"highlight":[2,"4-5"]}
 ```
 
-Desktop controls wrapping and font size in the diff itself. The native diff
-doesn't expose Pierre's token-click shortcuts or inline comment widgets.
+JJ Diff, JJ Log previews and `jello-diff` cards use Jello's own virtualized
+viewer. Drag over line numbers to select whole lines, or over code to select
+text. **⌘C / Ctrl+C** copies the selected side without line numbers or wrap
+markers. Shift-click a line number to extend a selection. Double-click a word
+or triple-click a line to select it. Dragging doesn't create a comment yet.
+
 Source previews use lightweight JavaScript and TypeScript highlighting.
 Desktop stores its own preferences. Existing server-side side-chat links and
 Relay receipts use the same records.
@@ -72,6 +77,7 @@ immutable, and a dotted line means a parent is outside the current view.
 | Keys | Action |
 | --- | --- |
 | **j / k**, **↓ / ↑** | Move through revisions or files. **Shift+J / K** follows a parent or child in the graph. **@** jumps to the working copy. |
+| **Ctrl+D / Ctrl+U** | Scroll the diff preview down / up half a page while keeping the selected revision or file. |
 | **/**, **Shift+L** | Search loaded revisions locally, or edit the JJ revset. In the revset picker, use **↑ / ↓** for presets and recent queries, **Tab** to edit, **Enter** to apply. An empty revset restores the default. |
 | **p**, **Shift+P** | Toggle the preview or move it below the graph. Narrow panes stack automatically. **Ctrl+H** enlarges the preview. Use **? → Shrink preview** to shrink it. |
 | **l / h**, **d** | Browse changed files, return to the graph, or open the selection in JJ Diff. |
@@ -89,10 +95,15 @@ patch. Previews above 2 MiB offer a link to JJ Diff.
 
 These shortcuts apply in the full JJ Diff panel. The JJ Log preview keeps its own bindings.
 
+Click the filename in a single-file diff header to open the working file in a
+side tab. In either mode, double-click a file in the tree to open it. Multi-file
+headers collapse and expand their sections.
+
 | Keys | Action |
 | --- | --- |
 | **h / l**, **← / →** | Previous / next file in tree order. **g / Shift+G** jumps to the first / last file. |
-| **j / k** | Step forward / backward through the selected file’s hunks, one at a time. From the full diff, **j** starts at the first hunk and **k** at the last. **Esc** restores the full diff and keeps the file filter. |
+| **j / k** | Center the next / previous hunk in the full diff. **j** starts at the first hunk and **k** at the last. **Esc** dismisses the hunk counter and keeps the file filter. |
+| **Ctrl+D / Ctrl+U** | Scroll the diff down / up half a page. |
 | **/** | Filter files by path. Use **↓ / ↑** to browse matches and **Enter** to return to the diff. Navigation stays within the visible filter until **Esc** clears it. Narrow panels open a file picker. |
 | **f**, **t**, **c** | Show or hide the file tree instantly, switch unified/split layout, or toggle single/multi-file mode. |
 | **e**, **o** | Toggle unchanged lines in single-file mode, or peek at working-copy source. |
@@ -104,6 +115,12 @@ These shortcuts apply in the full JJ Diff panel. The JJ Log preview keeps its ow
 - `desktop/init.ts` defines the native window. `desktop/host.ts` owns
   per-window reads, refresh scheduling, and server/directory routing.
   The server entry is `src/index.ts`. Both reuse the feature models in `src/`.
+- `desktop/diff/` ports the [OpenCode 2.6.7](https://github.com/anomalyco/opencode/tree/v2.6.7/packages/desktop)
+  and [Rune](https://github.com/anomalyco/rune/tree/591bc516d500b169855c176a50eab40f38c11dec/crates)
+  viewer to the GUI SDK. The parser and MIT notice live in
+  `src/features/jj/diff/patch.ts`. The server sends syntax spans with the
+  patch; the viewer uses local highlighting when spans are unavailable.
+  `bun scripts/diff-themes.ts` refreshes the built-in syntax palettes.
 - `bun run build` bundles for the Desktop VM and copies the manifest into
   `dist/gui/`. `bun run dev` watches both sources and the manifest. Publish
   the package with both `src` and `dist/gui` included.

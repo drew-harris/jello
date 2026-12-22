@@ -27,14 +27,36 @@ type Local = {
 
 export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit: () => void) {
   const { ctx } = h
-  const { Sessions, Store, Layout, Toast, System, Dialog } = ctx.services
+  const { Sessions, Store, Layout, Toast, System, Dialog, Composer } = ctx.services
   const store = Store.SessionValue("log", start)
   const preview = previews(h)
   const revsetPicker = setupRevset(h)
   const changed = ctx.CreateSignal()
   const twice = doublePress()
   const focus = () => Layout.Focus("jello-log")
-  const show = () => { Layout.OpenPanel("jj-log"); task.defer(focus) }
+  let pendingBlur: Connection | undefined
+  let activating: string | undefined
+  function cancelActivation() {
+    pendingBlur?.Disconnect()
+    pendingBlur = undefined
+    activating = undefined
+  }
+  const show = () => {
+    const s = Sessions.Routed()
+    if (!s) return
+    cancelActivation()
+    // Opening directly from the composer leaves Rune's tab strip in quiet
+    // mode. Select the tab first, then activate its pane once the log owns
+    // the keyboard. Neither step needs to wait for the remote log read.
+    const fromComposer = Composer.Focused()
+    if (fromComposer) pendingBlur = Composer.FocusChanged.Once(focused => {
+      pendingBlur = undefined
+      if (focused || !h.current(s) || Layout.PanelState("jj-log") !== "visible" || Layout.RegionFocused()) return
+      activating = s.id
+      Layout.OpenPanel("jj-log", { sessionId: s.id, mode: "open" })
+    })
+    Layout.OpenPanel("jj-log", { sessionId: s.id, mode: fromComposer ? "select" : "open" })
+  }
   const command = { title: "Open JJ Log", group: "JJ", section: "session", requiresSession: true, run: show } as const
   ctx.AddCommand({ ...command, id: "jj.log", bind: "mod+shift+j", editable: true, slash: { name: "jjui" } })
   for (const name of ["jj", "tree"])
@@ -64,11 +86,15 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
     mobile: { title: "JJ Log", icon: "outline-list-changelog", order: 50, kind: "menu" },
     onFocus(props) {
       const s = Sessions.Routed()
-      if (s && s.id === props.sessionId) h.invalidate(s, keyFor(get(s).revset))
+      if (!s || s.id !== props.sessionId) return
+      // Activating the already selected pane fires onFocus a second time.
+      if (activating !== s.id) h.invalidate(s, keyFor(get(s).revset))
+      activating = undefined
       if (!props.restored) task.defer(focus)
     },
     onClose(props) {
       if (local?.sessionId !== props.sessionId) return
+      cancelActivation()
       local.connection.Disconnect()
       local = undefined
       preview.clear()
@@ -82,15 +108,16 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       }
       const tab = local
       const saved = get(s)
+      const browsingFiles = tab.file !== undefined
       const { width, height } = props
       const theme = palette(view.dark)
       const update = (patch: Partial<State> = {}) => {
         if (local !== tab || !h.current(s)) return
-        if (Object.keys(patch).length) {
-          const current = get(s)
-          if (patch.preview !== undefined && patch.preview !== current.preview) snapLayout(Layout)
-          store.Set(s.id, { ...current, ...patch })
-        }
+        // The header, virtual rows and footer all change together. Animating
+        // them independently lets old rows and shortcuts overlap the new ones.
+        const previewChanged = patch.preview !== undefined && patch.preview !== saved.preview
+        if (previewChanged || browsingFiles !== (tab.file !== undefined)) snapLayout(Layout)
+        if (Object.keys(patch).length) store.Set(s.id, { ...get(s), ...patch })
         changed.Fire()
       }
       const { revset, limit } = saved
@@ -117,21 +144,22 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const splitKey = view.reducedMotion ? "with-preview" : `with-preview:${direction}`
       const showPreview = saved.preview && !!active && (!vertical || bodyHeight >= 244)
       const leftWidth = showPreview ? logWidth : width
-      const detail = !!active && tab.file !== undefined
+      const detail = !!active && browsingFiles
       const canMove = !!active && !active.immutable && !isRoot(active) && !working && !source && !detail
       const needsPatch = active && (showPreview || detail) && (base || (!isRoot(active) && !active.empty))
       if (!needsPatch) preview.stop()
       const patch: Preview = needsPatch ? preview.read(s, active.commitID, base?.commitID) : { key: "", files: [] }
       const fileIndex = detail ? Math.max(0, patch.files.findIndex(f => f.path === tab.file)) : -1
       const file = patch.files[fileIndex]
-      const displayed = preview.forFile(patch, showPreview ? fileIndex : -1)
       // Keep the previous patch and its own heading together while moving
       // through uncached revisions. Never reuse it for comparisons or files.
       const ordinary = showPreview && !detail && !pin
       const last = tab.lastPreview
-      const held = ordinary && displayed.pending && last ? preview.previous(last.key) : undefined
+      const held = ordinary && patch.pending && last ? preview.previous(last.key) : undefined
       const previewRow = held && last ? last.row : active
-      if (!held) tab.lastPreview = ordinary && displayed.doc ? { row: active, key: displayed.key } : undefined
+      const displayed = preview.display(held ?? patch, file, showPreview)
+      const scrollActions = displayed.doc?.scrollActions(view.reducedMotion) ?? []
+      if (!held) tab.lastPreview = ordinary && patch.doc ? { row: active, key: patch.key } : undefined
       const version = JSON.stringify([tab.scope, store.Version(), changed.Version(), history.version, history.pending,
         history.error, preview.version(), tab.filter.Version(), working, view.dark, width, height, splitKey, patch.key, patch.pending])
 
@@ -187,7 +215,12 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const move = (to: number) => {
         if (detail) {
           const next = patch.files[Math.max(0, Math.min(to, patch.files.length - 1))]
-          if (next) { tab.file = next.path; update(); focus() }
+          if (next) {
+            if (next !== file) snapLayout(Layout)
+            tab.file = next.path
+            update()
+            focus()
+          }
         } else {
           const next = rows[Math.max(0, Math.min(to, rows.length - 1))]
           if (next) go(next)
@@ -254,6 +287,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       ] : commands, [
         { title: "Next row", key: "j / ↓", icon: "chevron-down", run: () => move((detail ? fileIndex : index) + 1) },
         { title: "Previous row", key: "k / ↑", icon: "arrow-up", run: () => move((detail ? fileIndex : index) - 1) },
+        ...scrollActions,
         { title: "Jump to parent", key: "Shift+J", icon: "branch", run: () => related(true) },
         { title: "Jump to child", key: "Shift+K", icon: "branch", run: () => related(false) },
         { title: "Jump to working copy", key: "@", icon: "status", run: jump },
@@ -271,9 +305,11 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const keys = ["j", "k", "ArrowUp", "ArrowDown", "Home", "End", "PageDown", "PageUp", "shift+j", "shift+k",
         "ArrowRight", "ArrowLeft", "h", "l", "Enter", "p", "shift+p", "ctrl+h", "Escape", "ctrl+r",
         "/", "shift+/", "?", "F1", "@", "shift+2", "shift+l", "b", "alt+d", "shift+d", "Space", "d",
-        ...commands.flatMap(c => c.key ? [c.key] : [])]
+        ...scrollActions.map(a => a.key), ...commands.flatMap(c => c.key ? [c.key] : [])]
       const keypress = async (e: UiEvent) => {
         const key = e.keyName ?? ""
+        const scroll = scrollActions.find(a => a.key === key)
+        if (scroll) return scroll.run()
         const at = detail ? fileIndex : index
         const page = Math.max(1, Math.floor(((showPreview && vertical ? extent : bodyHeight) - 36) / (detail ? 43 : rowHeight)))
         if (key === "Escape" || key === "h" || key === "ArrowLeft") return back()
@@ -335,7 +371,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         source && ui.button({ text: "Rebase…", size: "small", onPress: rebase, disabled: !active || !!issue || !!working || !!history.error }),
         tool("close", source ? "Cancel rebase" : "Clear comparison", () => { tab.source = tab.pin = tab.file = undefined; update(); focus() }),
       ])
-      const list = () => ui.col({ key: detail ? "files" : "revisions", enter: quick.enter, exit: "none",
+      const list = () => ui.col({ key: detail ? "files" : "revisions", ...instant,
         grow: 1, w: "full", minH: 0, clip: true }, [
         detail ? strip([tool("arrow-left", "Back to log (h)", back), ui.text("Changed files", { size: 12, weight: "semibold" }),
           small(String(patch.files.length)), ui.box({ grow: 1 }), small(short(active), theme.accent)])
@@ -401,7 +437,9 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       ])
       // Desktop assigns the panel's root its own key. Keep the focus target
       // one level below it so Layout.Focus also works on keyboard-only opens.
-      return view.Memo("log", version, () => ui.col({ w: "full", h: "full" }, [
+      // Preview selection and folding don't invalidate the revision list.
+      const rowsView = view.Memo("log", version, list)
+      return ui.col({ w: "full", h: "full" }, [
         ui.frame({ key: "jello-log", w: "full", h: "full", focusable: true,
           fill: "bg-base", keys: [...new Set(keys)], onKey: keypress }, [
           toolbar(), banner && mode(),
@@ -409,19 +447,20 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
             showPreview ? ui.splitPane({ key: "log-preview", w: "full", grow: 1, minH: 0, label: "Resize preview",
               dir: direction, size: extent, minSize, maxSize,
               onResize: e => { if (e.size !== undefined) setRatio(e.size / span) } }, [
-              list(),
-              previewPane(previewRow, base, held ?? displayed, file, theme, vertical && bodyHeight - extent < 320,
+              rowsView,
+              previewPane(previewRow, base, displayed, file, theme, vertical && bodyHeight - extent < 320,
+                vertical ? width : width - extent - 6,
                 copy, () => files(previewRow), () => diff(previewRow, file?.path), () => preview.retry(patch.key),
                 selected && relatives(rows, selected, true).length ? () => related(true) : undefined),
             ]) : ui.col({ key: "log-preview", w: "full", grow: 1, minH: 0 }, [
               // Match splitPane's first child so hiding the divider and
               // preview preserves the list's identity and scroll position.
-              ui.col({ key: "split-first", w: "full", grow: 1, minH: 0 }, [list()]),
+              ui.col({ key: "split-first", w: "full", grow: 1, minH: 0 }, [rowsView]),
             ]),
           ]),
           footer(),
         ]),
-      ]))
+      ])
     },
   })
 }

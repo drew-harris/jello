@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises"
 import { runJJ } from "../jj/command.ts"
 import { diffBaseOption } from "../jj/diff/base.ts"
 import { readRevisionDiff } from "../jj/diff/server.ts"
+import { withSyntax } from "../jj/diff/highlight.ts"
 import { isRevisionID } from "../jj/diff/tab.ts"
 import { authorizePath, readExcerpt } from "./files.ts"
 import { relativePath, type Comparison, type Patch } from "./model.ts"
@@ -76,7 +77,7 @@ export async function setupArtifacts(ctx: Plugin.Context) {
     },
     diff: async (input, { signal }) => {
       const q = input as DiffRequest & { sessionID: string }
-      return cardDiff(await authorize(q.sessionID, signal), q, base, signal)
+      return withSyntax(await cardDiff(await authorize(q.sessionID, signal), q, base, signal), signal)
     },
   })
   if (ctx.options.artifactGuidance === false) return

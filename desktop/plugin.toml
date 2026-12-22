@@ -5,7 +5,7 @@ version = "0.1.8"
 contract = "1.22"
 entry = "init.js"
 description = "JJ history, stacks and review, side chats, Relay and inline references"
-capabilities = ["server-write"]
+capabilities = ["server-write", "windows"]
 
 [[stores]]
 name = "preferences"

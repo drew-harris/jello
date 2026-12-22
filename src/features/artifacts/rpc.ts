@@ -14,7 +14,7 @@ export const Artifacts = Rpc.define({
     },
     diff: {
       input: { type: "object", properties: { ...file, scope: text, head: id, base: id }, required: ["sessionID", "path", "scope"], additionalProperties: false },
-      output: { type: "object", properties: { patch: text, head: id, commitID: id, baseCommitID: id, note: text },
+      output: { type: "object", properties: { patch: text, syntax: text, head: id, commitID: id, baseCommitID: id, note: text },
         required: ["patch", "head", "commitID"], additionalProperties: false },
     },
   },

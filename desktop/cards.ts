@@ -7,6 +7,8 @@ import type { HoverResult, SymbolPosition } from "../src/features/intelligence/r
 import { sourceLine } from "./source-line"
 import { sideSource } from "./transport"
 import type { setupDiff } from "./diff"
+import { DiffView } from "./diff/view"
+import type { PatchSource } from "../src/features/jj/diff/syntax"
 
 type Child = UiNode | false | null | undefined
 const container = (children: Child[]) => ui.col({ w: "full", my: 6, radius: 8, border: "border-weak",
@@ -15,7 +17,7 @@ const toolbar = (children: Child[]) => ui.frame({ direction: "row", align: "cent
   gap: 5, wrap: true, fill: "surface-1", border: "border-weak", borderSides: [0, 0, 1, 0] }, children)
 
 export function setupCards(h: Host, review: ReturnType<typeof setupDiff>) {
-  const { Sessions, System, Workspace, Diff, Toast } = h.ctx.services
+  const { Sessions, System, Workspace, Toast } = h.ctx.services
   const expanded = new Set<string>()
   const changed = h.ctx.CreateSignal()
   let hovered: { key: string; symbol: SymbolPosition } | undefined
@@ -152,13 +154,13 @@ export function setupCards(h: Host, review: ReturnType<typeof setupDiff>) {
     const key = scope(s) + "patch:" + JSON.stringify(input)
     if (expanded.has(key)) return container([toolbar([title(path, key, start, end)])])
     const q = h.read(s, "patch:" + JSON.stringify(input), async () => {
-      const patch = await h.rpc<Patch>(s, "jello.artifacts", "diff", input)
-      return { ...patch, doc: patch.patch ? Diff.FromPatch(patch.patch) : undefined }
-    }, 0, data => data.doc?.Close())
+      const patch = await h.rpc<Patch & PatchSource>(s, "jello.artifacts", "diff", input)
+      return { ...patch, doc: await DiffView.load(h.ctx, patch) }
+    }, 0)
     const data = q.data
     const split = h.prefs.Get().split
     return container([
-      toolbar([title(path, key, start, end), data?.doc && totals(data.doc.Totals()),
+      toolbar([title(path, key, start, end), data?.doc && totals(data.doc.counts),
         data && button(split ? "Unified" : "Split", () => h.prefs.Set({ ...h.prefs.Get(), split: !split })),
         tool("refresh", "Refresh preview", () => q.refresh(), q.pending),
         data && tool("copy", "Copy patch", () => System.CopyText(data.patch), !data.patch),
@@ -171,8 +173,8 @@ export function setupCards(h: Host, review: ReturnType<typeof setupDiff>) {
           ...(base ? { baseID: base } : { againstMain: kind === "pr" }) }))]),
       feedback(q, "Loading comparison…"),
       !!data?.note && hint(data.note),
-      data?.doc && ui.diffView({ diff: data.doc, mode: split ? "split" : "unified", file: path, list: false,
-        w: "full", h: 320, revealLine: card.highlights[0]?.[0] ?? start }),
+      data?.doc?.render({ file: data.doc.files.find(f => f.path === path) ?? data.doc.files[0],
+        split, height: 320, revealLine: card.highlights[0]?.[0] ?? start }),
     ])
   } })
 }
