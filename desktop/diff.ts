@@ -1,14 +1,21 @@
 import ui = require("@rune/ui")
 import { diffTabID, diffTabTitle, parseDiffTabID, rangeTitle, type DiffTarget } from "../src/features/jj/diff/tab"
 import type { RevisionDiff } from "../src/features/jj/diff/server"
-import { feedback, hint, scope, type Host } from "./host"
+import { button, feedback, hint, scope, type Host } from "./host"
 import { changeLabel, doublePress, small, snapLayout, tool, totals } from "./controls"
 import { revisionAge } from "../src/features/jj/diff/time"
 import { buildFileTree, type FileTreeNode } from "../src/features/jj/diff/tree"
 import { setupRange } from "./range"
 import { setupSource } from "./source"
 
-type Review = Omit<RevisionDiff, "patch"> & { doc?: DiffDocument; files: DiffFile[]; tree: FileTreeNode[]; paths: string[] }
+type Review = Omit<RevisionDiff, "patch"> & {
+  doc?: DiffDocument
+  files: DiffFile[]
+  tree: FileTreeNode[]
+  paths: string[]
+  hunks: Map<string, { count: number; patch(index: number): string }>
+  hunk?: { index: number; doc: DiffDocument }
+}
 interface ReviewTab {
   filter: Editor
   connection: Connection
@@ -18,6 +25,33 @@ interface ReviewTab {
   context?: string
 }
 export type OpenDiff = (s: Session, target: DiffTarget) => void
+
+// FromPatch preserves patch order, including renames and binary files. Reuse
+// Rune's decoded paths and keep the original header and line numbers intact.
+function indexHunks(patch: string, files: DiffFile[]): Review["hunks"] {
+  const hunks: Review["hunks"] = new Map()
+  let start = 0
+  for (const file of files) {
+    const next = patch.indexOf("\ndiff --git ", start)
+    const end = next < 0 ? patch.length : next + 1
+    const section = patch.slice(start, end)
+    start = end
+    const offsets: number[] = []
+    for (const match of section.matchAll(/\n@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/g)) offsets.push(match.index + 1)
+    if (!offsets.length) continue
+    const header = section.slice(0, offsets[0])
+    hunks.set(file.path, {
+      count: offsets.length,
+      patch: index => header + section.slice(offsets[index], offsets[index + 1]),
+    })
+  }
+  return hunks
+}
+
+function clearHunk(data: Review) {
+  data.hunk?.doc.Close()
+  data.hunk = undefined
+}
 
 // JJ's patch order can differ from the folder-first order in the sidebar.
 function fileOrder(nodes: FileTreeNode[]): string[] {
@@ -48,8 +82,9 @@ export function setupDiff(h: Host) {
   const tabs = new Map<string, ReviewTab>()
   const twice = doublePress()
   const focus = () => Layout.Focus("jello-review")
-  function select(tab: ReviewTab, doc: DiffDocument, path: string, keepFilter = false) {
-    doc.Focus(path)
+  function select(tab: ReviewTab, data: Review, path: string, keepFilter = false) {
+    clearHunk(data)
+    data.doc?.Focus(path)
     for (const folder of tab.collapsed) if (path.startsWith(folder + "/")) tab.collapsed.delete(folder)
     if (!keepFilter) focus()
     changed.Fire()
@@ -66,7 +101,7 @@ export function setupDiff(h: Host) {
       if (!data?.doc) return
       const { matches, index, previous, next } = navigation(data.paths, filter.Text(), data.doc.Active())
       const match = key === "ArrowDown" ? next : key === "ArrowUp" ? previous : matches[Math.max(index, 0)]
-      if (match) select(tab, data.doc, match, key !== "Enter")
+      if (match) select(tab, data, match, key !== "Enter")
     })
     const tab: ReviewTab = { filter, connection, width: 240, expanded: false, collapsed: new Set() }
     return tab
@@ -103,10 +138,10 @@ export function setupDiff(h: Host) {
       const paths = fileOrder(tree)
       const path = requested.get(scope(s) + id) || old?.doc?.Active() || paths[0]
       if (path && doc) doc.Focus(path)
-      return { ...update, doc, files, tree, paths }
+      return { ...update, doc, files, tree, paths, hunks: indexHunks(patch, files) }
     }, value => target.commitID && !target.changeID && target.baseID && /^[0-9a-f]+$/.test(target.baseID) ? 0
       : value?.revision.current || target.startID || target.baseID || target.againstMain ? 3 : 0,
-    value => value.doc?.Close())
+    value => { clearHunk(value); value.doc?.Close() })
   }
 
   h.ctx.AddPanel({
@@ -152,8 +187,9 @@ export function setupDiff(h: Host) {
       const tab = tabs.get(key) ?? create(s, id)
       tabs.set(key, tab)
       const file = requested.get(key)
-      if (doc && file) {
+      if (data && doc && file) {
         requested.delete(key)
+        clearHunk(data)
         task.defer(() => { if (q.data?.doc === doc) doc.Focus(file) })
       }
       const active = doc?.Active() ?? data?.paths[0]
@@ -185,13 +221,33 @@ export function setupDiff(h: Host) {
         snapLayout(Layout)
         patch({ files: !prefs.files })
       }
-      const toggleMulti = () => patch({ multi: !prefs.multi })
+      const toggleMulti = () => {
+        clearHunk(data)
+        patch({ multi: !prefs.multi })
+      }
       const toggleContext = () => {
+        clearHunk(data)
         tab.expanded = !tab.expanded
         changed.Fire()
       }
       const choose = (path?: string) => {
-        if (path && doc && q.data?.doc === doc && tabs.get(key) === tab && h.current(s)) select(tab, doc, path)
+        if (path && doc && q.data?.doc === doc && tabs.get(key) === tab && h.current(s)) select(tab, data, path)
+      }
+      // Rune doesn't route its built-in hunk shortcuts to custom documents.
+      // Keep the full view cached and open just the selected hunk locally.
+      const hunks = active ? data.hunks.get(active) : undefined
+      const hunk = data.hunk
+      const showHunk = (index?: number) => {
+        if (q.data !== data || tabs.get(key) !== tab || !h.current(s)) return
+        if (index === undefined) clearHunk(data)
+        else {
+          if (!hunks || index < 0 || index >= hunks.count) return
+          const preview = Diff.FromPatch(hunks.patch(index))
+          clearHunk(data)
+          data.hunk = { index, doc: preview }
+        }
+        changed.Fire()
+        focus()
       }
       const search = async () => {
         if (props.width < 385) {
@@ -209,12 +265,17 @@ export function setupDiff(h: Host) {
       }
       const { matches, index, previous, next } = navigation(paths, filter, active)
       const actions = [
-        { keys: ["j", "ArrowRight"], title: "Next file", run: () => choose(next), disabled: !next },
-        { keys: ["k", "ArrowLeft"], title: "Previous file", run: () => choose(previous), disabled: !previous },
+        { keys: ["l", "ArrowRight"], title: "Next file", run: () => choose(next), disabled: !next },
+        { keys: ["h", "ArrowLeft"], title: "Previous file", run: () => choose(previous), disabled: !previous },
+        { keys: ["j"], title: "Next hunk", run: () => showHunk(hunk ? hunk.index + 1 : 0),
+          disabled: !hunks || hunk?.index === hunks.count - 1 },
+        { keys: ["k"], title: "Previous hunk", run: () => showHunk(hunk ? hunk.index - 1 : (hunks?.count ?? 0) - 1),
+          disabled: !hunks || hunk?.index === 0 },
         { keys: ["g"], title: "First file", run: () => choose(matches[0]), disabled: !matches.length },
         { keys: ["shift+g"], title: "Last file", run: () => choose(matches[matches.length - 1]), disabled: !matches.length },
         { keys: ["/"], title: "Filter files", run: search },
-        { keys: ["Escape"], title: "Clear file filter", run: () => { tab.filter.SetText(""); focus() }, disabled: !filter },
+        hunk ? { keys: ["Escape"], title: "Show full diff", run: () => showHunk() }
+          : { keys: ["Escape"], title: "Clear file filter", run: () => { tab.filter.SetText(""); focus() }, disabled: !filter },
         { keys: ["f"], title: "Toggle file tree", run: toggleFiles, disabled: props.width < 385 },
         { keys: ["t"], title: "Switch unified / split", run: () => patch({ split: !prefs.split }) },
         { keys: ["c"], title: "Toggle multi-file mode", run: toggleMulti, disabled: !doc },
@@ -241,8 +302,10 @@ export function setupDiff(h: Host) {
         if (picked && h.current(s) && tabs.get(key) === tab && q.data === data) await run(picked)
       }
       const mode = prefs.split ? "split" : "unified"
+      // Rune applies split/unified layout after mounting each native document.
+      // Track its version so the next frame renders every row of the new layout.
       const version = JSON.stringify([key, q.version, q.pending, q.error, doc?.Version(), active, r.current, data.workingCopySource,
-        contextKey, context?.version, context?.pending, context?.error,
+        hunk?.index, hunk?.doc.Version(), contextKey, context?.version, context?.data?.Version(), context?.pending, context?.error,
         tab.filter.Version(), h.prefs.Version(), changed.Version(), props.width])
       function fileList() {
         const rows: { node: FileTreeNode; depth: number }[] = []
@@ -283,7 +346,7 @@ export function setupDiff(h: Host) {
           } })
       }
       return view.Memo("review", version, () =>
-        frame([...help, ...actions.flatMap(a => a.keys)].filter(k => k !== "Escape" || filter),
+        frame([...help, ...actions.flatMap(a => a.keys)].filter(k => k !== "Escape" || filter || hunk),
           ({ keyName = "" }) => help.includes(keyName) ? assistance() : run(keyName), [
           ui.frame({ w: "full", px: 12, pt: 5, pb: 8, gap: 4, fill: "surface-1", border: "border-weak", borderSides: [0, 0, 1, 0] }, [
             ui.row({ w: "full", align: "center", gap: 6 }, [picker(s, target), data.baseBranch && small(`vs ${data.baseBranch}`),
@@ -320,8 +383,8 @@ export function setupDiff(h: Host) {
                 direction: "row", align: "center", w: "full", minH: 40, wrap: true, px: 8, py: 4, gap: 4, fill: "surface-1",
                 border: "border-weak", borderSides: [0, 0, 1, 0] }, [
                 !sidebar && props.width >= 385 && tool("file-tree", "Show file tree (f)", toggleFiles),
-                tool("arrow-left", "Previous file (k)", () => choose(previous), !previous),
-                tool("arrow-right", "Next file (j)", () => choose(next), !next),
+                tool("arrow-left", "Previous file (h)", () => choose(previous), !previous),
+                tool("arrow-right", "Next file (l)", () => choose(next), !next),
                 index >= 0 && props.width - (sidebar ? width : 0) > 470 && small(`${index + 1} / ${matches.length}`),
                 ui.box({ grow: 1 }),
                 active && data.workingCopySource ? tool("file-document", "Peek source (o)", () => source(s, active, 1)) : null,
@@ -334,8 +397,11 @@ export function setupDiff(h: Host) {
                   { id: "split", icon: "split", label: "Split diff (t)" },
                 ], onChange: e => patch({ split: e.value === "split" }) }),
               ]),
-              context && feedback(context, "Loading unchanged lines…"),
-              doc ? ui.diffView({ key, diff: context?.data ?? doc, mode, expand: !!context?.data, list: false,
+              hunk && hunks && ui.row({ w: "full", align: "center", px: 12, gap: 8 }, [
+                small(`Hunk ${hunk.index + 1} of ${hunks.count}`), button("Show full diff (Esc)", () => showHunk()),
+              ]),
+              !hunk && context && feedback(context, "Loading unchanged lines…"),
+              doc ? ui.diffView({ key, diff: hunk?.doc ?? context?.data ?? doc, mode, expand: !hunk && !!context?.data, list: false,
                 file: prefs.multi ? undefined : active, w: "full", grow: 1 }) : hint("This revision has no file changes."),
             ]),
           ]),

@@ -91,7 +91,8 @@ These shortcuts apply in the full JJ Diff panel. The JJ Log preview keeps its ow
 
 | Keys | Action |
 | --- | --- |
-| **j / k**, **→ / ←** | Next / previous file in tree order. **g / Shift+G** jumps to the first / last file. |
+| **h / l**, **← / →** | Previous / next file in tree order. **g / Shift+G** jumps to the first / last file. |
+| **j / k** | Step forward / backward through the selected file’s hunks, one at a time. From the full diff, **j** starts at the first hunk and **k** at the last. **Esc** restores the full diff and keeps the file filter. |
 | **/** | Filter files by path. Use **↓ / ↑** to browse matches and **Enter** to return to the diff. Navigation stays within the visible filter until **Esc** clears it. Narrow panels open a file picker. |
 | **f**, **t**, **c** | Show or hide the file tree instantly, switch unified/split layout, or toggle single/multi-file mode. |
 | **e**, **o** | Toggle unchanged lines in single-file mode, or peek at working-copy source. |

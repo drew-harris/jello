@@ -25,7 +25,11 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const delayed = new Map<() => Promise<void>, number>()
     const s = { id: "ses_parent", serverId: "remote", directory: "/work" }
     type Options = Record<string, any>
-    const view = { reducedMotion: false, Memo: (_: string, _v: string, f: () => unknown) => f() }
+    let reviewVersion = ""
+    const view = { reducedMotion: false, Memo: (key: string, version: string, f: () => unknown) => {
+      if (key === "review") reviewVersion = version
+      return f()
+    } }
     const panels = new Map<string, Options>()
     const dialogs = new Map<string, Options>()
     let dialog = ""
@@ -83,6 +87,12 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       commitID: "a".repeat(40), description: "First revision", bookmarks: ["main"], timestamp: new Date().toISOString() }
     let tab = ""
     let path = "src/main.ts"
+    const mainHeader = "diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n"
+    const first = "@@ -1 +1 @@\n-old\n+new\n"
+    const last = "@@ -34,0 +35 @@ function main()\n+extra\n\\ No newline at end of file\n"
+    const reviewPatch = "diff --git a/README.md b/README.md\nold mode 100644\nnew mode 100755\n"
+      + mainHeader + first + last
+      + "diff --git a/test/main.ts b/test/main.ts\n--- a/test/main.ts\n+++ b/test/main.ts\n@@ -1 +0,0 @@\n-test\n"
     const doc = { Files: () => ["README.md", "src/main.ts", "test/main.ts"].map(path => ({ path, status: "modified" })),
       Active: () => path, Focus: (p: string) => { path = p }, Version: () => 1, Totals: () => ({ added: 3, removed: 1 }), Close() {} }
     const errors: string[] = []
@@ -96,11 +106,12 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     }))
     const patch = ["one.ts", "two.ts"].map(p => `diff --git a/${p} b/${p}\n+contents\n`).join("")
     const fromPatch = (text: string) => {
-      if (text === "patch") return doc
+      if (text === reviewPatch) return doc
       const files = Array.from(text.matchAll(/^diff --git a\/(\S+)/gm), m => ({
         path: m[1], status: "added", added: 1, removed: 0,
       }))
-      const handle = { ...doc, Files: () => files, Close() { assert.ok(logDocs.delete(handle)) } }
+      const handle = { ...doc, text, version: 1, Version() { return this.version },
+        Files: () => files, Close() { assert.ok(logDocs.delete(handle)) } }
       logDocs.add(handle)
       return handle
     }
@@ -144,7 +155,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
               stack: { changes: [{ ...logRows[0], bookmarks: [], added: 3, removed: 1 }],
                 base: logRows[1].commitID, branch: "main", protectedNames: ["main"] },
               revisionFiles: [{ path: "src/main.ts", status: "added" }],
-              diff: { revision, patch: "patch", workingCopySource: true },
+              diff: { revision, patch: reviewPatch, workingCopySource: true },
               diffContext: { patch: `diff --git a/${path} b/${path}\n+contents\n` },
               document: { queryable: true, text: `// demo\n${source}` },
               hover: { text: "function café(): void" },
@@ -230,11 +241,34 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       await frame.onKey({ keyName })
       return panel("jj-diff", width)
     }
-    await reviewKey("k")
+    await reviewKey("h")
     assert.equal(path, "src/main.ts")
+    const shown = () => controls.find(c => c.diff)!.diff
+    assert.match(await reviewKey("j"), /Hunk 1 of 2/)
+    assert.equal(shown().text, mainHeader + first)
+    const initialLayout = reviewVersion
+    shown().version++
+    panel("jj-diff")
+    assert.notEqual(reviewVersion, initialLayout, "invalidate when Rune applies the hunk layout")
+    assert.match(await reviewKey("j"), /Hunk 2 of 2/)
+    assert.equal(shown().text, mainHeader + last)
+    const end = shown()
+    await reviewKey("j")
+    assert.equal(shown(), end, "stop at the last hunk")
+    await reviewKey("k")
+    assert.equal(shown().text, mainHeader + first)
+    assert.equal(path, "src/main.ts")
+    await reviewKey("Escape")
+    assert.equal(shown(), doc)
+    assert.equal(logDocs.size, 0, "release hunk previews")
+    await reviewKey("k")
+    assert.equal(shown().text, mainHeader + last)
     await reviewKey("shift+g")
     assert.equal(path, "README.md", "follow the folder-first sidebar order")
+    assert.equal(shown(), doc, "changing files exits hunk focus")
     await reviewKey("j")
+    assert.equal(shown(), doc, "metadata-only changes have no hunks")
+    await reviewKey("l")
     assert.equal(path, "README.md")
     await reviewKey("g")
     await reviewKey("ArrowRight")
@@ -243,9 +277,10 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     await reviewKey("y")
     await reviewKey("shift+y")
     assert.deepEqual(copied, ["src/main.ts", revision.changeID8])
-    pick = "j"
+    pick = "l"
     await reviewKey("?")
-    assert.ok(choices.some(a => a.value === "j" && a.label === "Next file"))
+    assert.ok(choices.some(a => a.value === "l" && a.label === "Next file"))
+    assert.ok(choices.some(a => a.value === "j" && a.label === "Next hunk"))
     assert.equal(path, "test/main.ts")
     await reviewKey("f")
     assert.equal(placements, 1)
@@ -268,12 +303,16 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     filter.press("Enter")
     assert.equal(focused, "jello-review")
     panel("jj-diff")
-    await reviewKey("j")
-    await reviewKey("j")
+    await reviewKey("l")
+    await reviewKey("l")
     assert.equal(path, "test/main.ts", "navigation stays inside the filter")
+    assert.match(await reviewKey("j"), /Hunk 1 of 1/)
+    assert.match(shown().text, /@@ -1 \+0,0 @@\n-test\n$/)
+    await reviewKey("Escape")
+    assert.equal(filter.Text(), "TS", "leaving a hunk preserves the filter")
     await reviewKey("Escape")
     assert.equal(filter.Text(), "")
-    await reviewKey("j")
+    await reviewKey("l")
     assert.equal(path, "README.md")
     panel("jj-diff", 350)
     pick = "src/main.ts"
@@ -286,18 +325,27 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     await drain()
     panel("jj-diff")
     assert.ok(controls.find(c => c.diff)!.expand)
+    const expanded = shown()
+    await reviewKey("j")
+    assert.equal(shown().text, mainHeader + first)
+    await reviewKey("Escape")
+    assert.equal(shown(), expanded)
     await reviewKey("e")
     for (const keyName of ["c", "t", "f", "e"]) await reviewKey(keyName)
     await drain()
     assert.equal(controls.find(c => c.diff)!.mode, "split")
     assert.equal(controls.find(c => c.diff)!.file, undefined)
     assert.equal(controls.some(c => c.placeholder === "Filter files"), false)
+    await reviewKey("k")
+    assert.equal(shown().text, mainHeader + last)
+    assert.equal(controls.find(c => c.diff)!.mode, "split")
     assert.equal(calls.filter(c => c.endsWith("/diffContext")).length, 1)
     assert.equal(calls.filter(c => c.endsWith("/diff")).length, 1)
     await reviewKey("r")
     await reviewKey("r")
     await drain()
     assert.equal(calls.filter(c => c.endsWith("/diff")).length, 2)
+    assert.equal(logDocs.size, 0, "refresh releases the old hunk preview")
     panels.get("jj-diff")!.onClose({ sessionId: s.id, instance: tab })
     filter.SetText("closed")
     filter.press("Escape")

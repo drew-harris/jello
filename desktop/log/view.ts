@@ -179,19 +179,19 @@ export function previewPane(c: TreeCommit, base: TreeCommit | undefined, data: P
   const snapshot = [c.commitID, base?.commitID, file?.path, !!data.pending]
   return ui.col({ key: `preview:${JSON.stringify(snapshot)}`, ...instant,
     grow: 1, minW: 0, minH: 0, clip: true, fill: "bg-weak" }, [
-    strip([
-      ui.text(base ? "Compare" : "Preview", { size: 12, weight: "semibold" }),
-      base && id(base.commitID, theme.gold), base && ui.icon("arrow-right", { size: 13 }),
-      id(base ? c.commitID : c.changeID, theme.accent),
-      !base && c.current && tag("@", theme.mint),
-      ui.box({ grow: 1 }),
-      tool("square-arrow-top-right", "Open JJ Diff (d)", diff, isRoot(c) && !base),
-    ]),
-    !compact && ui.col({ w: "full", px: 13, pt: 11, pb: 6, gap: 6 }, [
-      ui.col({ maxH: 62, scrollY: true, w: "full" }, [
+    ui.col({ w: "full", px: headerSpacing.px, py: 6, gap: 4 }, [
+      ui.row({ w: "full", align: "center", gap: headerSpacing.gap }, [
+        base && ui.text("Compare", { size: 12, weight: "semibold" }),
+        base && id(base.commitID, theme.gold), base && ui.icon("arrow-right", { size: 13 }),
+        id(base ? c.commitID : c.changeID, theme.accent),
+        !base && c.current && tag("@", theme.mint),
+        ui.box({ grow: 1 }),
+        tool("square-arrow-top-right", "Open JJ Diff (d)", diff, isRoot(c) && !base),
+      ]),
+      !compact && ui.col({ maxH: 62, scrollY: true, w: "full", px: 3 }, [
         ui.text(c.description.trimEnd() || subject(c), { size: 14, weight: "medium", color: "text-strong", selectable: true, wrap: true }),
       ]),
-      !isRoot(c) && ui.row({ w: "full", gap: 6, align: "center" }, [
+      !compact && !isRoot(c) && ui.row({ w: "full", pl: 3, gap: 6, align: "center" }, [
         ui.text(c.author || "Unknown author", { size: 11, color: "text-weak", shrink: true, truncate: true }),
         small("·"), small(revisionAge(c.timestamp)), ui.box({ grow: 1 }), id(c.commitID, "text-weak"),
       ]),
