@@ -31,7 +31,9 @@ const numberWidth = (file: PatchFile) => Math.ceil(file.digits * advance) + numb
 // only have one set of line numbers, even in a unified diff.
 const bothNumbers = (file: PatchFile, split = false) => !split && !single(file)
 const gutterWidth = (file: PatchFile, split: boolean) => stripeWidth + (bothNumbers(file, split) ? 2 : 1) * numberWidth(file)
-const anchorHeight = .125
+// Rune can apply the previous index at the new position during a scroll.
+// Keep the two rows close enough that this doesn't jitter as we slow down.
+const anchorHeight = 1 / 256
 const measureHeight = 16_384
 let sequence = 0
 
@@ -56,7 +58,7 @@ export class DiffView {
   private maxY = 0
   private scrollY = 0
   private dragOffset?: number
-  private request?: { edge: number; index?: number }
+  private request?: { target: number; index?: number }
   private anchorIndex = 0
   private hovered = false
   private thumbHovered = false
@@ -110,6 +112,12 @@ export class DiffView {
   }
 
   private sticky() {
+    // A single file only has a header at the top. Pin it as soon as the
+    // list moves, without a second render each time a row enters the view.
+    if (this.selection.rows.headers.size === 1) {
+      if (this.before || (this.request?.target ?? this.scrollY) >= .5) return this.file ?? this.files[0]
+      return
+    }
     const row = this.first < this.last && this.selection.rows.at(this.first)
     if (row && (row.type !== "file" || !this.first && this.before)) return row.file
   }
@@ -138,16 +146,17 @@ export class DiffView {
   }
 
   private scroll(target: number) {
-    const edge = target > this.scrollY ? target + this.viewportHeight - anchorHeight : target
-    this.request = { edge }
+    this.request = { target }
     this.viewport.Fire()
   }
 
   scrollActions(reduced: boolean) {
     const page = (direction: number) => {
       const previous = this.motion instanceof PageScroll ? this.motion : undefined
-      const next = new PageScroll(this.scrollY, direction * this.viewportHeight / 2, this.maxY, reduced, previous)
-      if (next.to === this.scrollY) {
+      // A repeat can arrive after layout but before its onScroll callback.
+      const y = previous && this.request?.index !== undefined ? this.request.target : this.scrollY
+      const next = new PageScroll(y, direction * this.viewportHeight / 2, this.maxY, reduced, previous)
+      if (next.to === y) {
         if (this.motion) {
           this.stopScroll()
           this.viewport.Fire()
@@ -175,12 +184,16 @@ export class DiffView {
     if (this.scrolling) return
     const { rows } = this.selection
     this.scrolling = task.defer(async () => {
+      let first = true
       while (this.motion) {
         const seconds = await task.wait()
         const height = this.viewportHeight
         if (!this.motion || height <= 0) break
         if (this.motion instanceof PageScroll) {
-          const step = this.motion.step(seconds, this.maxY)
+          // The first wait can include time the window spent idle. Use
+          // that frame to mount the anchor at the current scroll position.
+          const step = this.motion.step(first ? 0 : seconds, this.maxY)
+          first = false
           this.scroll(step.target)
           if (step.done) break
           continue
@@ -231,15 +244,16 @@ export class DiffView {
   private anchor() {
     const request = this.request
     if (!request) return
-    // Several input events may arrive in one frame. Alternate once per
-    // rendered request, even when those events have replaced the target.
-    if (request.index === undefined) {
+    // A key repeat can trigger another layout between animation ticks.
+    // Re-arm the anchor on every such render or Rune skips the next tick.
+    if (request.index === undefined || this.motion instanceof PageScroll) {
       this.anchorIndex = 1 - this.anchorIndex
       request.index = this.anchorIndex
     }
-    const top = request.edge - request.index * anchorHeight
+    const edge = request.target > this.scrollY ? request.target + this.viewportHeight - anchorHeight : request.target
+    const top = edge - request.index * anchorHeight
     return ui.virtualList({ key: `diff-anchor:${this.id}`, pin: { left: 0, top }, w: 1,
-      scrollY: false, count: 2, estimatedRowHeight: 1, version: top, scrollToIndex: request.index,
+      scrollY: false, count: 2, estimatedRowHeight: 1, version: 0, scrollToIndex: request.index,
       renderRow: () => ui.box({ w: 1, h: anchorHeight }) })
   }
 
@@ -249,7 +263,7 @@ export class DiffView {
     const height = this.viewportHeight, track = height - headerHeight - 8
     if (track <= 32) return
     const thumb = Math.max(32, track * height / (height + this.maxY))
-    const travel = track - thumb, offset = travel * this.scrollY / this.maxY
+    const travel = track - thumb, offset = travel * Math.min(1, (this.request?.target ?? this.scrollY) / this.maxY)
     const color = this.ctx.services.Theme.IsDark() ? "#ffffff" : "#000000"
     return ui.box({ key: "scroll-bar", pin: { top: headerHeight + 4, right: 0, bottom: 4 }, w: 8, revealOnHover: true,
       // A hidden overlay must let a press reach the code underneath.
@@ -473,7 +487,7 @@ export class DiffView {
     const list = ui.virtualList({ key: listKey, ...instant, mt: this.before,
       label: "Diff", role: "list", w: "full", scrollY: false, minH: 0, estimatedRowHeight: lineHeight,
       count: rows.count, version, scrollToIndex: this.scrollTo,
-      onVisibleRows: ({ first = 0, last = 0 }) => {
+      onVisibleRows: rows.headers.size === 1 ? undefined : ({ first = 0, last = 0 }) => {
         if (state.rows !== rows) return
         const before = this.sticky()
         this.first = first
@@ -509,10 +523,13 @@ export class DiffView {
       ui.col({ key: `scroll:diff-rows:${this.id}`, scrollY: true, w: "full", grow: 1, minH: 0,
         onScroll: ({ y = 0, maxY = 0 }) => {
           if (state.rows !== rows || this.scrollY === y && this.maxY === maxY) return
-          if (this.scrollY !== y) this.request = undefined
+          // A late event for the last frame must not discard the next
+          // animation target before anchor() has rendered it.
+          if (this.scrollY !== y && this.request?.index !== undefined) this.request = undefined
           this.scrollY = y
           this.maxY = maxY
-          this.viewport.Fire()
+          // The frame task already requests a redraw with the next target.
+          if (!(this.motion instanceof PageScroll)) this.viewport.Fire()
         } }, [list, this.after > 0 && ui.box({ key: "end-space", h: this.after }), this.anchor()]),
       this.interrupt(),
       sticky && this.header(sticky, p, props, true),

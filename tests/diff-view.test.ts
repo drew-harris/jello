@@ -125,18 +125,87 @@ test("original hunks locate deletions and insertions in expanded context and mul
   }
 })
 
-test("page scrolls accumulate rapid taps, reverse from the viewport and respect both edges", () => {
-  const down = new PageScroll(0, 150, 500, false)
-  const halfway = down.step(.05, 500)
-  assert.ok(!halfway.done && halfway.target > 0 && halfway.target < 150)
-  const repeat = new PageScroll(halfway.target, 150, 500, false, down)
-  assert.deepEqual(repeat.step(.1, 500), { done: true, target: 300 })
-  const reverse = new PageScroll(180, -150, 500, true, repeat)
-  assert.deepEqual(reverse.step(.001, 500), { done: true, target: 30 })
+function pageFrames(scroll: PageScroll, maxY: number, fps = 60) {
+  const frames: number[] = []
+  for (let i = 0; i < fps; i++) {
+    const { target, done } = scroll.step(1 / fps, maxY)
+    frames.push(target)
+    if (done) return frames
+  }
+  throw new Error("Page scroll never settled")
+}
+
+test("half-page motion eases in and out at different frame rates without overshooting", () => {
+  for (const amount of [300, -300]) {
+    const frames = pageFrames(new PageScroll(500, amount, 1000, false), 1000)
+    const deltas = frames.map((y, i) => (y - (frames[i - 1] ?? 500)) * Math.sign(amount))
+    assert.ok(deltas[0] < 10 && deltas[0] < deltas[1])
+    assert.ok(deltas.every(d => d > 0 && d < 24), "less than a line per frame at 60 Hz")
+    assert.ok(deltas.at(-1)! < 1)
+    assert.equal(frames.at(-1), 500 + amount)
+    for (const fps of [30, 120]) {
+      const other = pageFrames(new PageScroll(500, amount, 1000, false), 1000, fps)
+      assert.ok(Math.abs(other[fps / 10 - 1] - frames[5]) < 1, "same travel after 100 ms")
+      assert.equal(other.at(-1), frames.at(-1))
+    }
+  }
+  assert.ok(new PageScroll(0, 300, 1000, false).step(.2, 1000).target < 75, "bound jumps after a stall")
+})
+
+test("page repeats carry velocity despite late viewport reports and bound queued travel", () => {
+  let scroll = new PageScroll(0, 300, 10000, false)
+  const first = scroll.step(1 / 60, 10000).target
+  let y = scroll.step(1 / 60, 10000).target
+  scroll = new PageScroll(first, 300, 10000, false, scroll)
+  assert.equal(scroll.to, 600, "two taps travel a full page")
+  for (let i = 0; i < 60; i++) {
+    scroll = new PageScroll(y, 300, 10000, false, scroll)
+    const step = scroll.step(1 / 60, 10000)
+    assert.ok(step.target - y > 18 && step.target - y < 22, "no pause or speed spike on key repeat")
+    y = step.target
+  }
+  assert.ok(scroll.to - y <= 600)
+  const reverse = new PageScroll(y - 10, -300, 10000, false, scroll)
+  assert.ok(reverse.step(1 / 60, 10000).target < y - 10)
+  assert.equal(pageFrames(reverse, 10000).at(-1), y - 310)
+})
+
+test("held page shortcuts stop after a missed repeat instead of finishing queued pages", () => {
+  for (const fps of [30, 60, 120]) for (const amount of [300, -300]) {
+    for (const repeatHz of [25, 30]) {
+      let y = 5000
+      let scroll = new PageScroll(y, amount, 10000, false)
+      // At 25 repeats/sec the intervals alternate between different frame counts.
+      let repeat = 1
+      for (let i = 1; i <= fps; i++) {
+        const step = scroll.step(1 / fps, 10000)
+        assert.ok(!step.done && (step.target - y) * amount > 0, "keep moving while held")
+        y = step.target
+        if (i * repeatHz >= repeat * fps) {
+          scroll = new PageScroll(y, amount, 10000, false, scroll)
+          repeat++
+        }
+      }
+      const tail = pageFrames(scroll, 10000, fps)
+      assert.ok(tail.length <= Math.ceil(fps / repeatHz) + 2, "stop within a repeat interval and frame tolerance")
+      assert.ok(Math.abs(tail.at(-1)! - y) < Math.abs(amount) / 2, "discard queued travel")
+    }
+  }
+})
+
+test("a quick double tap still completes a full page", () => {
+  const first = new PageScroll(0, 300, 1000, false)
+  const y = first.step(1 / 30, 1000).target
+  const second = new PageScroll(y, 300, 1000, false, first)
+  assert.equal(pageFrames(second, 1000).at(-1), 600)
+})
+
+test("page scrolls respect reduced motion and both edges", () => {
+  assert.deepEqual(new PageScroll(180, -150, 500, true).step(.001, 500), { done: true, target: 30 })
   assert.equal(new PageScroll(80, -150, 500, false).to, 0)
   const end = new PageScroll(400, 150, 500, false)
   assert.equal(end.to, 500)
-  assert.equal(end.step(.1, 480).target, 480)
+  assert.equal(pageFrames(end, 480).at(-1), 480)
 })
 
 test("hunk scrolling centers wrapped changes below the sticky header and corrects new measurements", () => {

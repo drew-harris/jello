@@ -22,6 +22,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
 
     const module = { exports: (ctx: unknown) => {} }
     const tasks: (() => Promise<void>)[] = []
+    let frame = () => 1 / 60
     const signal = { Version: () => 0, Connect: () => ({ Disconnect() {} }), Fire() {} }
     const delayed = new Map<() => Promise<void>, number>()
     const s = { id: "ses_parent", serverId: "remote", directory: "/work" }
@@ -66,7 +67,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     runInNewContext(code, {
       module, task: { signal: new AbortController().signal,
         defer(f: () => Promise<void>) { tasks.push(f); return f },
-        wait: async () => 1 / 60,
+        wait: async () => frame(),
         delay(seconds: number, run: () => Promise<void>) {
           if (seconds < 1) delayed.set(run, seconds)
           return run
@@ -272,15 +273,38 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     }
     const scroll = () => controls.find(c => c.key?.startsWith("scroll:diff-rows:"))!
     const anchor = () => controls.find(c => c.key?.startsWith("diff-anchor:"))
+    const anchorHeight = 1 / 256
+    const edge = () => anchor()!.pin.top + anchor()!.scrollToIndex * anchorHeight
     const halfPages = async (press: (key: string) => Promise<string>, render: () => string) => {
       const id = viewer().key
-      const edge = () => anchor()!.pin.top + anchor()!.scrollToIndex * .125
       controls.find(c => c.key === "diff-height")!.onScroll({ maxY: 16384 - 320 })
       scroll().onScroll({ y: 210, maxY: 700 })
       await press("ctrl+d")
+      let tick = 0
+      frame = () => {
+        if (++tick === 1) return .4 // First wait includes idle time.
+        if (tick === 2) {
+          render()
+          assert.equal(edge(), 210, "mount at the current position without jumping")
+        }
+        if (tick === 3) {
+          render()
+          const first = edge(), index = anchor()!.scrollToIndex
+          assert.ok(first > 530 && first < 540, "first visible frame moves less than ten points")
+          render() // A key event causes another layout before the next tick.
+          assert.notEqual(anchor()!.scrollToIndex, index, "keep the next frame armed")
+          assert.equal(edge(), first)
+        }
+        return 1 / 60
+      }
       await drain()
+      frame = () => 1 / 60
+      assert.ok(tick >= 3)
+      // The last measured offset can arrive between the animation task
+      // requesting its final position and the host rendering that request.
+      scroll().onScroll({ y: 368, maxY: 700 })
       render()
-      assert.equal(edge(), 370 + 320 - .125, "reveal the bottom edge half a viewport down")
+      assert.equal(edge(), 370 + 320 - anchorHeight, "reveal the bottom edge half a viewport down")
       scroll().onScroll({ y: 370, maxY: 700 })
       await press("ctrl+u")
       await drain()
@@ -288,6 +312,14 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       assert.equal(edge(), 210, "return to the original top edge")
       assert.equal(viewer().key, id, "scroll the displayed diff without changing the selection")
       scroll().onScroll({ y: 210, maxY: 700 })
+      await press("ctrl+d")
+      await press("ctrl+d")
+      assert.equal(tasks.length, 1, "repeat reuses the animation task")
+      controls.find(c => c.key === "diff-wheel")!.onScroll({ dy: 24 })
+      assert.equal(tasks.length, 0, "the wheel takes over immediately")
+      render()
+      assert.equal(edge(), 186)
+      scroll().onScroll({ y: 186, maxY: 700 })
     }
     const firstVisit = scroll().key
     assert.equal(path(), "src/main.ts")
@@ -351,7 +383,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.match(headers()[0].label, /\+2, -1/)
     assert.doesNotMatch(viewer().enter, /slide|fade/)
     assert.equal(tasks.length, 1)
-    lists()[0].onVisibleRows({ first: 0, last: 5 })
+    assert.equal(lists()[0].onVisibleRows, undefined, "a single file doesn't need per-row visibility events")
     controls.find(c => c.key === "diff-height")!.onScroll({ maxY: 16384 - 321 })
     await drain()
     panel("jj-diff")
@@ -470,7 +502,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     wheel.onScroll({ dy: 10 })
     assert.equal(tasks.length, 0, "wheel input stops the active hunk scroll")
     panel("jj-diff")
-    assert.equal(anchor()!.pin.top + anchor()!.scrollToIndex * .125, 675, "keep all wheel deltas from the same frame")
+    assert.equal(edge(), 675, "keep all wheel deltas from the same frame")
     assert.ok(!controls.some(c => c.key === "diff-wheel"), "subsequent scrolling is handled natively")
     scroll().onScroll({ y: 675, maxY: 717 })
     viewer().onHover({ entered: true })
