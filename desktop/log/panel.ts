@@ -81,7 +81,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
     return state
   }
   const keyFor = (revset: string) => `jj:log:${JSON.stringify(revset)}`
-  ctx.AddPanel({ id: "jj-log", title: "JJ Log", description: "Explore revisions, preview patches and compare snapshots",
+  ctx.AddPanel({ id: "jj-log", title: "JJ Log", description: "",
     icon: "outline-list-changelog", wide: true, width: 920, fallback: true,
     mobile: { title: "JJ Log", icon: "outline-list-changelog", order: 50, kind: "menu" },
     onFocus(props) {

@@ -20,7 +20,7 @@ export function setupStack(h: Host, open: OpenDiff,
   }
   h.ctx.AddCommand({ id: "jj.stack", title: "Open Stack", group: "JJ", section: "session", requiresSession: true,
     bind: "mod+alt+j", editable: true, slash: { name: "stack" }, run: () => Layout.OpenPanel("stack") })
-  h.ctx.AddPanel({ id: "stack", title: "Stack", icon: "branch",
+  h.ctx.AddPanel({ id: "stack", title: "Stack", description: "", icon: "branch",
     onFocus() { task.defer(() => Layout.Focus("jello-stack")) },
     render(view, props) {
       const s = Sessions.Routed()

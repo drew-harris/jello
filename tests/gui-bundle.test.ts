@@ -228,6 +228,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const drain = async () => { while (tasks.length) await tasks.shift()!() }
     assert.equal(panels.has("jj"), false)
     assert.equal(panels.get("jj-log")!.fallback, true)
+    assert.deepEqual(["jj-log", "stack", "side-chats"].map(id => panels.get(id)!.description), ["", "", ""])
     assert.doesNotMatch(toml, /name = "tree"/)
     panel("stack")
     await drain()

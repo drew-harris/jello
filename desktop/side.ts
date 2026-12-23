@@ -251,7 +251,7 @@ export function setupSide(h: Host) {
 
   let pages: SessionsPage[] = []
   let project = ""
-  ctx.AddPanel({ id: "side-chats", title: "Sessions", icon: "bullet-list", render(_view, props) {
+  ctx.AddPanel({ id: "side-chats", title: "Sessions", description: "", icon: "bullet-list", render(_view, props) {
     const s = active()
     if (!s || s.id !== props.sessionId || !props.active) return
     changed.Version()
