@@ -167,7 +167,8 @@ text. **⌘C / Ctrl+C** copies the selected side without line numbers or wrap
 markers. Shift-click a line number to extend a selection. Double-click a word
 or triple-click a line to select it. Dragging doesn't create a comment yet.
 
-Source previews use lightweight JavaScript and TypeScript highlighting.
+Source previews use lightweight JavaScript and TypeScript highlighting. Blood
+files use the shared Blood lexer in both web and native previews.
 Desktop stores its own preferences. Existing server-side side-chat links and
 Relay receipts use the same records.
 

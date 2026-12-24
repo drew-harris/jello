@@ -1,4 +1,4 @@
-import { inks, pack, type Ink } from "./syntax.ts"
+import { inks, pack, unpack, type Ink } from "./syntax.ts"
 
 // Desktop uses Rune's universal lexer for Blood. @pierre/highlights doesn't
 // expose it, so share these lexical rules with the GUI's visible-line fallback.
@@ -37,4 +37,20 @@ export function bloodLine(line: string, state = { depth: 0 }) {
     end = pattern.lastIndex
   }
   return marks
+}
+
+// Pack one excerpt's lines in order so block comments carry across rows.
+export function bloodMarks(text: string) {
+  const state = { depth: 0 }
+  return text.split(/\r?\n/).map(line => bloodLine(line, state))
+}
+
+// Convert one packed line into bounded runs for lightweight preview surfaces.
+export function unpackBlood(line: string, marks: string, visit: (ink: Ink, text: string) => void) {
+  let start = 0
+  unpack(marks, (ink, end) => {
+    if (end > start) visit(ink, line.slice(start, end))
+    start = end
+  })
+  if (start < line.length) visit("plain", line.slice(start))
 }

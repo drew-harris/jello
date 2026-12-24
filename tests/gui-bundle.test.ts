@@ -146,6 +146,10 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
             }
             if (method === "quote") {
               assert.equal(input.sessionID, s.id)
+              if (input.path === "src/interaction.blood") {
+                assert.equal(input.start, 1)
+                return { ok: true, json: { output: { start: 1, end: 1, text: "pub struct User {" } } }
+              }
               return { ok: true, json: { output: { start: 2, end: 2, text: source } } }
             }
             if (id === "jello.artifacts" && method === "diff") {
@@ -606,6 +610,18 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     controls.find(c => c.label === "Forward (Alt+Right)")!.onPress()
     assert.match(peek(), /src\/definition.ts:1/)
     assert.equal(calls.filter(c => c.endsWith("/document")).length, 2)
+    const bloodQuote = () => {
+      controls.length = 0
+      return JSON.stringify(cards.render(view, { language: "jello-quote",
+        code: JSON.stringify({ path: "src/interaction.blood", line: 1, highlight: [1] }) }))
+    }
+    assert.match(bloodQuote(), /Loading source/)
+    await drain()
+    assert.match(bloodQuote(), /pub/)
+    const bloodParts: Options[] = controls.find(c => c.parts?.some((p: Options) => p.text.trim() === "pub"))!.parts
+    const bloodColor = (token: string) => bloodParts.find(p => p.text.trim() === token)!.color
+    assert.notEqual(bloodColor("pub"), bloodColor("User"), "Blood excerpts get syntax colors")
+    assert.equal(bloodColor("pub"), bloodColor("struct"))
 
     // Drive the actual bundled JJ Log with a controllable timer and RPC.
     assert.equal(commands.get("jj.log")!.bind, "mod+shift+j")

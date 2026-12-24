@@ -9,6 +9,7 @@ import { sideSource } from "./transport"
 import type { setupDiff } from "./diff"
 import { DiffView } from "./diff/view"
 import type { PatchSource } from "../src/features/jj/diff/syntax"
+import { bloodMarks } from "../src/features/jj/diff/blood"
 
 type Child = UiNode | false | null | undefined
 const container = (children: Child[]) => ui.col({ w: "full", my: 6, radius: 8, border: "border-weak",
@@ -54,6 +55,7 @@ export function setupCards(h: Host, review: ReturnType<typeof setupDiff>) {
     const wrap = h.prefs.Get().wrap
     const dark = h.ctx.services.Theme.IsDark()
     const symbol = hovered?.key === key ? hovered.symbol : undefined
+    const blood = data && /\.blood$/i.test(q.path) ? bloodMarks(data.text) : undefined
     const hover = symbol && data ? h.read<HoverResult>(s, `source:hover:${key}:${symbol.line}:${symbol.character}`, () =>
       h.rpc(s, "jello.jj.intelligence", "hover", { directory: s.directory, path: q.path,
         line: symbol.line, character: symbol.character, expectedLine: symbol.expectedLine }), 0) : undefined
@@ -75,6 +77,7 @@ export function setupCards(h: Host, review: ReturnType<typeof setupDiff>) {
           ui.text(String(n).padStart(String(data.end).length), { lineHeight: 20, size: 12, mono: true,
             color: highlight ? "text-interactive" : "text-weak" }),
           sourceLine(q.path, n - 1, line, { wrap, dark, selected: symbol?.line === n - 1 ? symbol.character : undefined,
+            marks: blood?.[i],
             choose: /\.[cm]?[jt]sx?$/i.test(q.path) ? (position, jump) => {
               if (jump) return review.source(s, q.path, n, position)
               hovered = { key, symbol: position }

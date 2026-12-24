@@ -4,6 +4,7 @@ import { navigationQueries, type FileQuery } from "../src/features/intelligence/
 import { button, feedback, hint, message, type Host } from "./host"
 import { small, tool } from "./controls"
 import { sourceLine } from "./source-line"
+import { bloodMarks } from "../src/features/jj/diff/blood"
 
 type Results = PeekResult & { title: string }
 type Page = { s: Session; path: string; line: number; results?: Results; index?: number }
@@ -96,6 +97,7 @@ export function setupSource(h: Host) {
       return { lines: doc.text.split(/\r?\n/), queryable: doc.queryable }
     }, 0)
     const data = q.data
+    const blood = data && /\.blood$/i.test(path) ? bloodMarks(data.lines.join("\n")) : undefined
     const dark = view.dark
     const wrap = h.prefs.Get().wrap
     const target = selection
@@ -158,7 +160,8 @@ export function setupSource(h: Host) {
             return ui.row({ minH: 20, w: "full", gap: 12, px: 12, fill: active ? "surface-selected" : undefined }, [
               ui.text(String(i + 1).padStart(String(data.lines.length).length), {
                 mono: true, size: 12, lineHeight: 20, color: active ? "text-interactive" : "text-weak" }),
-              sourceLine(path, i, data.lines[i], { wrap, dark, selected: target?.line === i ? target.character : undefined,
+              sourceLine(path, i, data.lines[i], { wrap, dark, marks: blood?.[i],
+                selected: target?.line === i ? target.character : undefined,
                 choose: data.queryable ? (symbol, jump) => {
                   select(symbol)
                   Layout.Focus("jello-source")

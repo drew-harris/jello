@@ -181,8 +181,9 @@ verify the session's project and directory, paths, ranges and IDs.
 
 Queries are scoped by server, project, session and checkout. Near-viewport
 cards enable reads; collapsed frames make no requests. Source excerpts use
-Pierre's highlighter with original line offsets and pass the displayed line
-to the existing language client. Diff previews use literal single-file JJ
+Pierre's highlighter, or the shared Blood lexer for Blood files, with original
+line offsets and pass the displayed line to the existing language client. Diff
+previews use literal single-file JJ
 filters, skip working-copy snapshots, crop hunks server-side, and share the
 single-file `DiffRenderer`. Preview payloads are capped at 512 Ki characters
 and 2,500 patch lines. Session links resolve live same-project metadata

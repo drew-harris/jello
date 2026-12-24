@@ -2,6 +2,7 @@ import { usePlugin, type MountedSession } from "@opencode/plugin/gui"
 import { getFiletypeFromFileName, getSharedHighlighter, hasResolvedThemes, registerCustomCSSVariableTheme, type ThemedToken } from "@pierre/diffs"
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
 import { errorMessage } from "../../shared/errors"
+import { bloodSourceTokens } from "./source-syntax"
 import { createLanguageClient } from "../intelligence/client"
 import { CodePeekPanel } from "../intelligence/peek-panel"
 import { Intelligence, type HoverResult, type PeekResult, type SymbolPosition } from "../intelligence/rpc"
@@ -33,9 +34,11 @@ export function SourcePreview(props: {
   const [result, setResult] = createSignal<Result>()
 
   createEffect(() => {
-    const lang = getFiletypeFromFileName(props.path)
+    const path = props.path
     const text = props.text
     setSyntax(undefined)
+    if (/\.blood$/i.test(path)) { setSyntax(bloodSourceTokens(text)); return }
+    const lang = getFiletypeFromFileName(path)
     if (lang === "text") { setSyntax([]); return }
     if (!registered) {
       if (!hasResolvedThemes([theme])) registerCustomCSSVariableTheme(theme, {})
