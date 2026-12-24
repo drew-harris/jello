@@ -4,6 +4,109 @@ A native [OpenCode Desktop plugin](https://opencode.ai/docs/build/plugins/gui/)
 for JJ review, side chats, Relay and inline chat references. Targets Desktop
 **2.6.6**, GUI contract **1.22**, and the matching OpenCode server.
 
+## Native Jello tab for the T3 Code fork
+
+Keep Jello at `~/programs/jello` and the matching T3 fork at
+`~/programs/t3code-jello`. Build Jello before the frontend. The frontend
+imports the generated Solid module and loads it only when Jello opens.
+
+```sh
+cd ~/programs/jello
+bun install --frozen-lockfile
+bun run build:native
+cd ~/programs/t3code-jello
+pnpm --filter '@t3tools/web...' install --frozen-lockfile
+pnpm --filter @t3tools/web run build
+```
+
+In T3 Desktop choose **View → Use Custom Frontend…**, select the fork's
+`apps/web/dist` directory, inspect the path and accept the trust prompt.
+Open the right panel and choose **Jello** from the launcher or the **+**
+menu. **J** selects it while the menu is open. To undo activation, choose
+**View → Restore Bundled Frontend**. Rebuild both bundles after viewer edits.
+
+The tab follows the active thread's project or worktree. It runs a dedicated
+worker via T3's terminal connection on the checkout machine. It
+requires terminal read and operate permissions, a POSIX-compatible shell,
+Bun and JJ in PATH, and this repo with its dependencies installed at
+`~/programs/jello` on each host. No listener or port forwarding is needed.
+The worker closes when you leave the tab and exits after six idle minutes
+if disconnected. Use **Reconnect** after suspension. The log remembers
+the revset, recent queries, split and selection by checkout and thread
+until you reload T3.
+
+Press **?** for searchable actions or right-click a revision. Use **/**
+to filter, **Shift+L** for revsets, **j/k** to move, **Shift+J/K** for
+parents and children, **@** for the working copy and **b** for bookmarks.
+**Space** pins a base. **l/h** enters and leaves the file list. **d**
+expands the diff in the current panel. **p** toggles the preview,
+**Shift+P** moves it and **Ctrl+H** enlarges it. Drag the divider to resize.
+Use **Ctrl+D/U** to scroll the patch, **y/Shift+Y** to copy change/commit
+IDs, and **Esc** to back out.
+
+Review a change with **Enter** (describe), **n** (new), **e** (edit),
+**c** (commit), **Shift+B** (bookmark), **Shift+S** (squash), **a**
+(abandon), or **Shift+G** (push). With **r**, select the destination then
+press **Enter** to review a single-change rebase. Confirm the dialog before
+any write. A push goes to the configured Git remote. If a connection drops
+during a write, verify the log before repeating the operation.
+
+Run `bun run test:native` for a Chrome test against a disposable checkout.
+The native worker is the only T3 entry point that supports writes. The
+HTTP fallback below remains read-only.
+
+## Stock T3 Code · standalone Preview fallback
+
+Install dependencies with `bun install` on the checkout machine. Import **Jello · JJ Log**
+from [t3.json](t3.json) in T3 Project Actions, or run the same command from this repo:
+
+```sh
+bun run build:web && bun run serve
+```
+
+Open the private URL printed by the terminal in T3 Preview. If Preview drops
+the fragment, paste the full link into the connection screen. Verify the
+checkout in the header before reviewing. The URL grants read access to the
+repository while the server runs. Keep it out of chat and shared logs.
+Stop with Ctrl+C. A restart creates a fresh link.
+
+For another JJ project, build once here, then create a T3 project action
+that runs this entry point **from the target checkout**. Substitute the
+absolute path on the machine hosting that project.
+
+```sh
+bun /Users/drew/programs/jello/src/hosts/web/serve.ts
+```
+
+Each launch resolves the current directory with `jj root` and listens on a
+fresh IPv4 loopback port. On remote hosts forward that port through T3 or
+SSH and open the forwarded loopback address with the same fragment.
+For example, if the terminal prints port 49321, use
+`ssh -N -L 127.0.0.1:49321:127.0.0.1:49321 my-host`.
+If the local port is busy, change the first port and the browser URL.
+
+For a dedicated checkout you can instead set `JELLO_PORT=43127` before
+the serve command and set the action's Preview URL to
+`http://127.0.0.1:43127/`. Enable automatic Preview and paste the private
+link when prompted. Reload if Preview opens before startup. Use a unique
+port per checkout. A collision fails the launch, and a previously open
+page can still belong to the other checkout. The supplied action uses
+dynamic ports for this reason.
+
+- **j/k** or arrows move through the graph. **Shift+J/K** follows a parent
+  or child. **@** finds the working copy within the loaded revset.
+- **/** filters loaded revisions. Apply a revset to query JJ. Load pages
+  of 100 up to 2,000. **Space** pins a snapshot, then select another
+  revision to compare. **Esc** clears the pin or filter.
+- **Revision files** lists the selected revision's own files. **Status**
+  reads the working copy. Normal JJ log and status reads can snapshot
+  working-copy edits. The web host exposes no mutation commands.
+- Preview patches are capped at 2 MiB. Full JJ Diff remains in OpenCode.
+
+Run `bun run test:web` for a browser smoke test with Chrome, Node.js,
+Bun and JJ. Set `CHROME_BIN` to use another Chromium executable. The test
+uses a temporary repository and a local TCP forward.
+
 ## Install locally
 
 ```sh

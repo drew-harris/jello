@@ -1,12 +1,13 @@
+import { logReads } from "./log/reads.ts"
 import type { Plugin } from "@opencode/plugin"
 import { Status } from "./rpc.ts"
-import { readOverview, readStatus } from "./status.ts"
+import { readOverview } from "./status.ts"
 import { commit } from "./commit.ts"
 import { readDiffContext, readRevisionDiff } from "./diff/server.ts"
 import { withSyntax } from "./diff/highlight.ts"
 import { readChangedFiles } from "./changed-files.ts"
 import { readTree } from "./tree/server.ts"
-import { readLog, readLogPreview, rebaseLogChange } from "./log/server.ts"
+import { rebaseLogChange } from "./log/server.ts"
 import { abandon } from "./tree/abandon.ts"
 import { describe } from "./tree/describe.ts"
 import { newChange } from "./tree/new.ts"
@@ -72,7 +73,7 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     revisionFiles: async (input, context) => {
       const { directory, commitID } = input as { directory: string; commitID: string }
-      return readChangedFiles(directory, context.signal, commitID)
+      return logReads(directory, context.signal).files(commitID)
     },
     newChange: async (input, context) => {
       const { directory, commitID } = input as { directory: string; commitID?: string }
@@ -95,11 +96,11 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     log: async (input, context) => {
       const { directory, limit, revset } = input as { directory: string; limit: number; revset?: string }
-      return readLog(directory, limit, context.signal, revset)
+      return logReads(directory, context.signal).log(limit, revset)
     },
     logPreview: async (input, context) => {
       const { directory, commitID, baseCommitID } = input as { directory: string; commitID: string; baseCommitID?: string }
-      return withSyntax(await readLogPreview(directory, commitID, context.signal, baseCommitID), context.signal)
+      return withSyntax(await logReads(directory, context.signal).preview(commitID, baseCommitID), context.signal)
     },
     logRebase: async (input, context) => {
       const { directory, commitID, destinationID } = input as { directory: string; commitID: string; destinationID: string }
@@ -134,7 +135,7 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     status: async (input, context) => {
       const { directory } = input as { directory: string }
-      return readStatus(directory, context.signal)
+      return logReads(directory, context.signal).status()
     },
   })
 }

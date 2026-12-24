@@ -17,6 +17,11 @@
     "dist/gui"
   ],
   "scripts": {
+    "build:web": "vite build --config web/vite.config.ts",
+    "build:native": "vite build --config web/native.config.ts",
+    "test:native": "bun run build:native && node scripts/native-smoke.mjs",
+    "test:web": "bun run build:web && node scripts/web-smoke.mjs",
+    "serve": "bun src/hosts/web/serve.ts",
     "test": "bun --conditions=browser test",
     "test:gui": "vite --config tests/gui/vite.config.ts",
     "build": "bun scripts/build.ts",
@@ -38,6 +43,8 @@
     "@types/node": "^24.0.0",
     "esbuild": "^0.27.0",
     "legacy-plugin": "npm:@opencode/plugin@2.2.6",
+    "lucide-solid": "^1.96.0",
+    "playwright-core": "1.60.0",
     "solid-js": "^1.9.0",
     "vite": "^8.0.0",
     "vite-plugin-solid": "^2.11.0"
