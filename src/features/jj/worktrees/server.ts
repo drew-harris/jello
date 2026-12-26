@@ -1,14 +1,18 @@
+import { watch, type FSWatcher } from "node:fs"
 import { realpath } from "node:fs/promises"
 import type { Plugin } from "@opencode/plugin"
 import { createJJWorktreeStrategy } from "./strategy.ts"
 import { worktreeOptions } from "./options.ts"
-import { contains, jjRepository, missing } from "./repository.ts"
+import { contains, jjRepository, jjRoot, missing } from "./repository.ts"
 
 export async function setupJJWorktrees(ctx: Plugin.Context) {
   const options = worktreeOptions(ctx.options.jjWorktrees)
   if (!options) return
   const canonical = ctx.location.project.canonical
-  if (!await jjRepository(canonical)) return
+  // OpenCode always uses the canonical checkout's registry, including when
+  // creating from a linked worktree. Avoid a watcher per linked location.
+  if (ctx.location.directory !== canonical) return
+  const repo = await jjRepository(canonical)
   const strategy = createJJWorktreeStrategy(canonical, options, async (directory, signal) => {
     // The plugin context intentionally omits session.active. Inspect durable
     // busy/idle markers a page at a time; don't load a large project's entire
@@ -28,10 +32,47 @@ export async function setupJJWorktrees(ctx: Plugin.Context) {
       cursor = page.cursor.next ?? undefined
     } while (cursor)
   })
-  await ctx.worktree.transform((editor) => editor.add(ctx.location.project.id === "global" ? {
+  const definition = ctx.location.project.id === "global" ? {
     ...strategy,
     async create() {
       throw new Error("OpenCode has not identified this JJ project yet. Create an initial commit and reopen/reload the project before creating native worktrees.")
     },
-  } : strategy))
+  } : strategy
+
+  // Keep the transform in plugin order. Replaying it without add() restores
+  // the previously selected strategy, including any other plugin's override.
+  let enabled = !!repo
+  await ctx.worktree.transform((editor) => {
+    if (enabled) editor.add(definition)
+  })
+
+  const watchers: FSWatcher[] = []
+  let revision = 0
+  let closed = false
+  const warn = (error: unknown) => console.warn(`Jello: could not track .jj changes in ${canonical}`, error)
+  async function refresh() {
+    const current = ++revision
+    const next = !!await jjRoot(canonical)
+    if (closed || current !== revision || next === enabled) return
+    enabled = next
+    await ctx.worktree.reload()
+  }
+  for (const directory of new Set([canonical, repo?.root ?? canonical])) {
+    try {
+      const watcher = watch(directory, { persistent: false }, (_, name) => {
+        if (!closed && (!name || name === ".jj")) void refresh().catch(warn)
+      })
+      watcher.on("error", warn)
+      watchers.push(watcher)
+    } catch (error) {
+      // Filesystems without watch support still get setup-time detection.
+      warn(error)
+    }
+  }
+  // Cover a switch between the initial probe and installing the watcher.
+  await refresh().catch(warn)
+  return () => {
+    closed = true
+    for (const watcher of watchers) watcher.close()
+  }
 }

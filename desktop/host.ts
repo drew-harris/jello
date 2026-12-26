@@ -6,8 +6,12 @@ export const hint = (text: string, color: Color = "text-weak") => ui.text(text, 
 export const bar = (children: (UiNode | false | undefined | null)[]) =>
   ui.row({ w: "full", align: "center", gap: 6, px: 8, py: 4, wrap: true }, children)
 export const message = (e: unknown) => e instanceof Error ? e.message : String(e)
-export const scope = (s: Session) => JSON.stringify([s.serverId, s.directory, s.id])
-export const route = (s: Session) => ({ server: s.serverId, directory: s.directory, timeout: 90 })
+export type Location = Session | { serverId: string; directory: string; kind: "home" | "draft"; id?: undefined }
+// Route and slot props expose Desktop's internal "sidecar" key. Tabs, sessions
+// and Servers.Current use the public "local" key for the same server.
+export const routeServer = (key: string | null | undefined) => key === "sidecar" ? "local" : key
+export const scope = (s: Location) => JSON.stringify([s.serverId, s.directory, s.id])
+export const route = (s: Location) => ({ server: s.serverId, directory: s.directory, timeout: 90 })
 
 export function result(response: ServerResponse) {
   if (response.ok) return response.json
@@ -55,7 +59,7 @@ export function createHost(ctx: WindowContext) {
     item?.release?.()
     entries.delete(key)
   }
-  function invalidate(s?: Session, prefix = "") {
+  function invalidate(s?: Location, prefix = "") {
     const start = s ? scope(s) + ":" + prefix : ""
     for (const [key, item] of entries) if (key.startsWith(start)) item.refresh()
   }
@@ -66,7 +70,7 @@ export function createHost(ctx: WindowContext) {
   })
   Server.Connected.Connect(online => { if (online) invalidate() })
 
-  function read<T>(s: Session, name: string, load: (previous?: T) => Promise<T>,
+  function read<T>(s: Location, name: string, load: (previous?: T) => Promise<T>,
     interval: number | ((value: T) => number) = 10, release?: (value: T) => void): Read<T> {
     visibility.Version()
     const key = scope(s) + ":" + name
@@ -129,22 +133,28 @@ export function createHost(ctx: WindowContext) {
     })
     return item
   }
-  async function rpc<T>(s: Session, id: string, method: string, input: unknown): Promise<T> {
-    const body = result(await Server.RpcAsync(id, method, input, method === "gitPush" ? { ...route(s), timeout: 300 } : route(s)))
+  async function rpc<T>(s: Location, id: string, method: string, input: unknown): Promise<T> {
+    const slow = method === "gitPush" || method.startsWith("workspace")
+    const body = result(await Server.RpcAsync(id, method, input, slow ? { ...route(s), timeout: 300 } : route(s)))
     // Raw RPC responses wrap the return value, including false and arrays.
     return body && typeof body === "object" && "output" in body ? body.output : body
   }
-  const jj = <T>(s: Session, method: string, args = {}) =>
+  const jj = <T>(s: Location, method: string, args = {}) =>
     rpc<T>(s, "jello.jj.status", method, { ...args, directory: s.directory })
-  const current = (s: Session) => {
+  const current = (s: Location) => {
+    if (s.id === undefined) {
+      const info = App.Route()
+      return info.kind === s.kind && routeServer(info.server ?? ctx.services.Servers.Current()) === s.serverId &&
+        (info.directory || (info.kind === "draft" && ctx.services.Composer.Directory()) || s.directory) === s.directory
+    }
     const active = Sessions.Routed()
     return !!active && scope(active) === scope(s)
   }
   const visit = (s: Session, sessionId: string) => Tabs.Open({ server: s.serverId, sessionId, focus: current(s) })
   const pending = new Map<string, string>()
   const busy = ctx.CreateSignal()
-  function working(s: Session) { busy.Version(); return pending.get(scope(s)) }
-  async function act(s: Session, title: string, action: () => Promise<void>, prefix = "jj") {
+  function working(s: Location) { busy.Version(); return pending.get(scope(s)) }
+  async function act(s: Location, title: string, action: () => Promise<void>, prefix = "jj") {
     if (!current(s) || working(s)) return false
     pending.set(scope(s), title)
     busy.Fire()
@@ -163,7 +173,7 @@ export function createHost(ctx: WindowContext) {
     }
   }
   return { ctx, prefs, read, peek, rpc, jj, act, current, visit, working, invalidate,
-    drop: (s: Session, name: string) => discard(scope(s) + ":" + name) }
+    drop: (s: Location, name: string) => discard(scope(s) + ":" + name) }
 }
 export type Host = ReturnType<typeof createHost>
 

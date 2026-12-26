@@ -1,5 +1,6 @@
 import ui = require("@rune/ui")
-import { hint, type Host } from "../host"
+import { hint, type Host, type Location } from "../host"
+import { finishLogDialog } from "./dialog"
 import { small, tool } from "../controls"
 import { presets } from "./model"
 import { hover } from "./view"
@@ -9,7 +10,8 @@ export function setupRevset(h: Host) {
   const { Dialog } = ctx.services
   const field = ctx.CreateEditor()
   const changed = ctx.CreateSignal()
-  let picker: { session: Session; current: string; recent: string[]; apply: (value: string) => void } | undefined
+  let picker: { session: Location; current: string; recent: string[]; apply: (value: string) => void } | undefined
+  const cancel = () => finishLogDialog(h, picker?.session)
   let index = -1
   const options = () => [
     ...presets,
@@ -18,7 +20,7 @@ export function setupRevset(h: Host) {
   field.Changed.Connect(() => { index = -1; changed.Fire() })
   field.KeyPressed.Connect(key => {
     const rows = options()
-    if (key === "Escape") return Dialog.Close()
+    if (key === "Escape") return cancel()
     if (key === "Tab") {
       if (index >= 0) field.SetText(rows[index][1])
       return
@@ -27,7 +29,7 @@ export function setupRevset(h: Host) {
     if (key === "ArrowDown") index = index === rows.length - 1 ? -1 : index + 1
     changed.Fire()
   })
-  ctx.AddDialog({ id: "log-revset", size: "medium", render() {
+  ctx.AddDialog({ id: "log-revset", size: "medium", onDismiss: () => finishLogDialog(h, picker?.session, true), render() {
     changed.Version()
     const p = picker
     if (!p || !h.current(p.session)) return
@@ -35,14 +37,14 @@ export function setupRevset(h: Host) {
     const value = rows[index]?.[1] ?? field.Text().trim()
     const submit = (expr: string) => {
       if (p !== picker || !h.current(p.session) || expr.length > 1024) return
-      Dialog.Close()
+      finishLogDialog(h, p.session)
       p.apply(expr)
     }
     return ui.col({ w: "full", pad: 16, gap: 8 }, [
       ui.row({ w: "full", align: "center", gap: 8 }, [
         ui.icon("code", { size: 16, color: "text-interactive" }),
         ui.text("Revset", { weight: "semibold", grow: 1 }),
-        tool("close", "Cancel", () => Dialog.Close()),
+        tool("close", "Cancel", cancel),
       ]),
       ui.field({ editor: field, w: "full", placeholder: "Default log  ·  e.g. ::@ & mine()", clearable: true,
         keys: ["ArrowUp", "ArrowDown", "Tab", "Escape"], onSubmit: () => submit(value) }),
@@ -64,7 +66,7 @@ export function setupRevset(h: Host) {
       ]),
     ])
   } })
-  return (session: Session, current: string, recent: string[], apply: (value: string) => void) => {
+  return (session: Location, current: string, recent: string[], apply: (value: string) => void) => {
     picker = { session, current, recent, apply }
     index = -1
     field.SetText(current)

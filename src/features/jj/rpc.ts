@@ -13,6 +13,8 @@ const treeCommit = {
     bookmarks: { type: "array", items: { type: "string" } },
     bookmarkLabels: { type: "array", items: { type: "string" } },
     remoteBookmarkLabels: { type: "array", items: { type: "string" } },
+    workspaceNames: { type: "array", items: { type: "string" } },
+    workspaceRoots: { type: "array", items: { anyOf: [{ type: "string" }, { type: "null" }] } },
     current: { type: "boolean" }, immutable: { type: "boolean" }, empty: { type: "boolean" },
     conflict: { type: "boolean" }, divergent: { type: "boolean" },
   },
@@ -24,6 +26,7 @@ const treeHistory = {
   type: "object",
   properties: {
     hasMore: { type: "boolean" },
+    canonical: { type: "string" },
     commits: { type: "array", items: treeCommit },
   },
   required: ["commits", "hasMore"],
@@ -50,9 +53,42 @@ const revisionSchema = {
   additionalProperties: false,
 }
 
+const directory = { type: "string", minLength: 1 } as const
+const commitID = { type: "string", minLength: 40, maxLength: 64 } as const
+const workspaceTarget = {
+  type: "object", properties: { directory, root: directory, name: { type: "string", minLength: 1 }, commitID },
+  required: ["directory", "root", "name", "commitID"], additionalProperties: false,
+} as const
+const token = { type: "string", minLength: 36, maxLength: 36 } as const
+const cleanupStep = { type: "object", properties: { directory, token }, required: ["directory", "token"], additionalProperties: false } as const
+
 export const Status = Rpc.define({
   id: "jello.jj.status",
   methods: {
+    workspaceCreate: {
+      input: { type: "object", properties: { directory, commitID }, required: ["directory", "commitID"], additionalProperties: false },
+      output: { type: "object", properties: { directory }, required: ["directory"], additionalProperties: false },
+    },
+    workspaceOpen: {
+      input: workspaceTarget,
+      output: { type: "object", properties: { directory }, required: ["directory"], additionalProperties: false },
+      errors: { "workspace.changed": { type: "null" } },
+    },
+    workspaceInspect: {
+      input: workspaceTarget,
+      output: { type: "object", properties: { token, main: directory, chats: { type: "array", items: {
+        type: "object", properties: { id: { type: "string" }, title: { type: "string" }, archived: { type: "boolean" } },
+        required: ["id", "title", "archived"], additionalProperties: false,
+      } } }, required: ["token", "main", "chats"], additionalProperties: false },
+    },
+    workspaceMove: {
+      input: cleanupStep,
+      output: { type: "object", properties: { token }, required: ["token"], additionalProperties: false },
+    },
+    workspaceRemove: {
+      input: cleanupStep,
+      output: { type: "object", properties: { removed: { type: "boolean" } }, required: ["removed"], additionalProperties: false },
+    },
     stack: {
       input: { type: "object", properties: { directory: { type: "string" } }, required: ["directory"], additionalProperties: false },
       output: { type: "object", properties: {

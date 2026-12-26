@@ -17,12 +17,14 @@ import { readSquashDetails, squashBelow } from "./tree/squash.ts"
 import { pushChange } from "./tree/push.ts"
 import { readFileChanges } from "./file-changes.ts"
 import { readWorktreeSessions } from "./tree/worktree-sessions-server.ts"
+import { workspaceActions } from "./worktrees/cleanup.ts"
 import { diffBaseOption } from "./diff/base.ts"
 import { readStack, writeStack } from "./stack/server.ts"
 import type { StackWrite } from "./stack/model.ts"
 
 export async function setupJJ(ctx: Plugin.Context) {
   const diffBase = diffBaseOption(ctx.options.jjDiffBase)
+  const workspaces = workspaceActions(ctx)
   const writes = new Map<string, Promise<unknown>>()
   function serialize<T>(directory: string, work: () => Promise<T>) {
     const next = (writes.get(directory) ?? Promise.resolve()).catch(() => {}).then(work)
@@ -30,6 +32,27 @@ export async function setupJJ(ctx: Plugin.Context) {
     return next.finally(() => { if (writes.get(directory) === next) writes.delete(directory) })
   }
   await ctx.rpc.register(Status, {
+    workspaceCreate(input, { signal }) {
+      const { directory, commitID } = input as { directory: string; commitID: string }
+      return workspaces.create(directory, commitID, signal)
+    },
+    async workspaceOpen(input, { signal, error }) {
+      const { directory, ...target } = input as { directory: string; root: string; name: string; commitID: string }
+      return await workspaces.open(directory, target, signal) ??
+        error("workspace.changed", "Workspace changed. Refresh JJ Log and select it again.", null)
+    },
+    workspaceInspect(input, { signal }) {
+      const { directory, ...target } = input as { directory: string; root: string; name: string; commitID: string }
+      return workspaces.inspect(directory, target, signal)
+    },
+    workspaceMove(input, { signal }) {
+      const { directory, token } = input as { directory: string; token: string }
+      return workspaces.move(directory, token, signal)
+    },
+    workspaceRemove(input, { signal }) {
+      const { directory, token } = input as { directory: string; token: string }
+      return workspaces.remove(directory, token, signal)
+    },
     stack: (input, context) => readStack((input as { directory: string }).directory, diffBase, context.signal),
     stackWrite: (input, context) => {
       const { directory, ...op } = input as StackWrite & { directory: string }
@@ -96,7 +119,8 @@ export async function setupJJ(ctx: Plugin.Context) {
     },
     log: async (input, context) => {
       const { directory, limit, revset } = input as { directory: string; limit: number; revset?: string }
-      return logReads(directory, context.signal).log(limit, revset)
+      const history = await logReads(directory, context.signal).log(limit, revset)
+      return { ...history, canonical: ctx.location.project.canonical }
     },
     logPreview: async (input, context) => {
       const { directory, commitID, baseCommitID } = input as { directory: string; commitID: string; baseCommitID?: string }

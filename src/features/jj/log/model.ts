@@ -8,6 +8,7 @@ export const presets = [
   ["My changes", "mine() & mutable()"],
   ["All mutable changes", "mutable()"],
   ["Bookmarks", "bookmarks()"],
+  ["Workspaces", "working_copies()"],
   ["Conflicts", "conflicts()"],
   ["All revisions", "all()"],
 ] as const
@@ -16,12 +17,21 @@ export function logView(commits: TreeCommit[], search: string) {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean)
   const filtered = !words.length ? commits : commits.filter(c => {
     const haystack = [c.changeID, c.commitID, c.author, c.description, ...c.bookmarks, ...c.bookmarkLabels ?? [],
+      ...c.workspaceNames ?? [], ...c.workspaceRoots ?? [],
       c.current ? "@" : "", c.conflict ? "conflict" : "", c.empty ? "empty" : "", c.divergent ? "divergent" : ""].join(" ").toLowerCase()
     return words.every(word => haystack.includes(word))
   })
   // Rebuild the graph for visible revisions: a hidden parent ends in a stub,
   // never a fabricated connection to the next matching row.
   return layoutHistory(filtered)
+}
+
+export function workspaces(c: TreeCommit) {
+  return (c.workspaceNames ?? []).map((name, i) => {
+    const root = c.workspaceRoots?.[i]
+    const label = root && /^jello-.*-[0-9a-f-]{36}$/.test(name) ? root.split(/[\\/]/).pop() || name : name
+    return { name, root, label }
+  })
 }
 
 export function cursorIndex(rows: GraphRow[], selected: string) {

@@ -1,4 +1,4 @@
-import { message, scope, type Host } from "../host"
+import { message, scope, type Host, type Location } from "../host"
 import { DiffView } from "../diff/view"
 import type { PatchFile } from "../../src/features/jj/diff/patch"
 import type { PatchSource } from "../../src/features/jj/diff/syntax"
@@ -40,7 +40,7 @@ export function previews(h: Host) {
     displayed = doc
     return { ...data, doc }
   }
-  function read(s: Session, commitID: string, baseCommitID?: string): Preview {
+  function read(s: Location, commitID: string, baseCommitID?: string): Preview {
     signal.Version()
     const key = JSON.stringify([scope(s), commitID, baseCommitID])
     if (loading?.key !== key) stop()

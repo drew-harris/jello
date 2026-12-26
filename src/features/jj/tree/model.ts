@@ -9,6 +9,8 @@ export interface TreeCommit {
   bookmarks: string[]
   bookmarkLabels?: string[]
   remoteBookmarkLabels?: string[]
+  workspaceNames?: string[]
+  workspaceRoots?: (string | null)[]
   current: boolean
   immutable: boolean
   empty: boolean
@@ -19,6 +21,7 @@ export interface TreeCommit {
 export interface TreeHistory {
   commits: TreeCommit[]
   hasMore: boolean
+  canonical?: string
 }
 
 export const treeTemplate = [
@@ -33,6 +36,8 @@ export const treeTemplate = [
   "',\"bookmarks\":' ++ json(local_bookmarks.map(|b| b.name()))",
   "',\"bookmarkLabels\":' ++ json(bookmarks.map(|b| stringify(b)))",
   "',\"remoteBookmarkLabels\":' ++ json(bookmarks.filter(|b| b.remote()).map(|b| stringify(b)))",
+  "',\"workspaceNames\":' ++ json(working_copies.map(|w| w.name()))",
+  "',\"workspaceRoots\":' ++ json(working_copies.map(|w| w.root()))",
   "',\"current\":' ++ json(current_working_copy)",
   "',\"immutable\":' ++ json(immutable)",
   "',\"empty\":' ++ json(empty)",

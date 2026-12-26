@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { execFile, spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -11,6 +11,7 @@ import { setupJJ } from "../server"
 import { readTree } from "../tree/server"
 import { readRevisionDiff } from "../diff/server"
 import { readLog, readLogPreview, rebaseLogChange } from "./server"
+import { logView, workspaces } from "./model"
 
 const execute = promisify(execFile)
 const available = spawnSync("jj", ["--version"]).status === 0
@@ -48,6 +49,22 @@ repoTest("log uses the configured tree default, supports custom revsets and pagi
   assert.equal(page.commits[0].current, true)
   await jj("config", "set", "--repo", "revsets.log", "::")
   assert.deepEqual(await readLog(directory, 3, undefined, "::"), await readTree(directory, 3))
+})
+
+repoTest("log returns every workspace at a shared commit in one revision", async (directory, jj) => {
+  const other = await mkdtemp(join(tmpdir(), "opencode", "shared-copy-"))
+  try {
+    await jj("describe", "-m", "shared")
+    const id = await jj("log", "-r", "@", "--no-graph", "-T", "commit_id")
+    await jj("workspace", "add", "--name", "second copy", "--no-colocate", other)
+    await execute("jj", ["edit", id], { cwd: other })
+    const { commits } = await readLog(directory, 10, undefined, "working_copies()")
+    assert.equal(commits.length, 1)
+    assert.deepEqual(workspaces(commits[0]).map(w => [w.name, w.root]), [
+      ["default", await realpath(directory)], ["second copy", await realpath(other)],
+    ])
+    assert.equal(logView(commits, "SECOND").rows.length, 1)
+  } finally { await rm(other, { recursive: true, force: true }) }
 })
 
 repoTest("log bounds inputs and passes option-like text only as one revset argument", async (directory) => {

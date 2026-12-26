@@ -25,11 +25,28 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     let frame = () => 1 / 60
     const signal = { Version: () => 0, Connect: () => ({ Disconnect() {} }), Fire() {} }
     const delayed = new Map<() => Promise<void>, number>()
-    const s = { id: "ses_parent", serverId: "remote", directory: "/work" }
+    const s = { id: "ses_parent", serverId: "remote", directory: "/work", projectId: "p", busy: false, parentId: "" }
     type Options = Record<string, any>
     const openedFiles: string[][] = []
     const view = { reducedMotion: false, Memo: (_key: string, _version: string, f: () => unknown) => f() }
     const panels = new Map<string, Options>()
+    const slots = new Map<string, Options>()
+    let location = { kind: "session", server: s.serverId, directory: s.directory }
+    const draftTabs: Options[] = []
+    const tabFrames: Array<() => void> = []
+    let tabServerOverride: string | undefined
+    const successes: string[] = []
+    let composerText = ""
+    let menuItems: Options[] = []
+    let menuChoice = "Cleanup Workspace… · two"
+    const hostCommands: string[] = []
+    let cleanupBody = ""
+    let blocker = ""
+    const workspaceCalls: Options[] = []
+    const moves: Options[] = []
+    const project = { id: "p", canonical: "/main" }
+    let duringLocation: (() => void) | undefined
+    const changes: Options[] = []
     const dialogs = new Map<string, Options>()
     let dialog = ""
     let focused = ""
@@ -108,6 +125,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       ...revision, current: i === 0, commitID: letter.repeat(40), changeID: "klm"[i].repeat(32),
       changeIDPrefix: "klm"[i], description: ["First revision", "Second revision", "Third revision"][i],
       author: "Drew", parents: i === 0 ? ["b".repeat(40)] : [], immutable: i === 2,
+      workspaceNames: i === 1 ? ["one", "two"] : [], workspaceRoots: i === 1 ? ["/one", "/two"] : [],
     }))
     const patch = "diff --git a/one.ts b/one.ts\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-contents of one.ts\n" +
       "diff --git a/interaction.blood b/interaction.blood\nnew file mode 100644\n@@ -0,0 +1 @@\n+pub struct User {\n"
@@ -116,15 +134,23 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     module.exports({
       services: {
         Store: { Value: store, SessionValue: store },
-        App: { VisibilityChanged: signal }, Sessions: { Routed: () => s, Get: () => s, SetOwner() {} },
+        App: { VisibilityChanged: signal, Route: () => location },
+        Commands: { Run(id: string) { hostCommands.push(id); return true } },
+        Sessions: { Routed: () => location.kind === "session" ? s : null, Get: () => s, SetOwner() {} },
+        Menu: { async OpenAsync({ items }: Options) {
+          menuItems = items
+          return items.find((item: Options) => item.title === menuChoice)?.id
+        } },
         Theme: { IsDark: () => true, Current: () => ({ id: "oc-2" }), Resolve: () => "#3b5cf6ff", Font: () => "OpenMono" },
         Windows: { ParentBounds: () => ({ scale: 2 }) },
         Dialog: { Open: (id: string) => { dialog = id }, IsOpen: (id: string) => id === dialog,
           async SelectAsync(spec: Options) { choices = spec.options; return pick },
-          Close() { dialog = "" }, async ConfirmAsync() { confirmations++; return confirm } },
+          Close() { dialog = "" }, async ConfirmAsync(spec: Options) { cleanupBody = spec.body; confirmations++; return confirm } },
         Workspace: { Relative: (file: string) => file.replace(/^\/work\//, ""),
           OpenFile: (sessionId: string, file: string) => openedFiles.push([sessionId, file]) },
-        Composer: { Focused: () => focused === "prompt", FocusChanged: { Once(callback: (focused: boolean) => void) {
+        Composer: { Text: () => composerText, SetText: (text: string) => { composerText = text },
+          IsEmpty: () => !composerText, Directory: () => location.directory,
+          Focused: () => focused === "prompt", FocusChanged: { Once(callback: (focused: boolean) => void) {
           composerBlur = callback
           return { Disconnect() { composerBlur = undefined } }
         } } },
@@ -158,6 +184,20 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
               return { ok: true, json: { output: { patch: mainHeader + first + last, head: revision.commitID, commitID: revision.commitID } } }
             }
             assert.equal(input.directory, "/work")
+            if (["describe", "newChange", "edit", "setBookmark", "squashBelow", "commit", "abandon", "gitPush"].includes(method)) {
+              changes.push({ method, ...input, server: options.server })
+              return { ok: true, json: { output: {} } }
+            }
+            if (method.startsWith("workspace")) {
+              workspaceCalls.push({ method, ...input, server: options.server })
+              const output = {
+                workspaceCreate: { directory: "/new" },
+                workspaceOpen: { directory: input.root },
+                workspaceInspect: { token: "before", main: "/work", chats: [{ id: "ses_old", title: "Old", archived: true }] },
+                workspaceMove: { token: "moved" }, workspaceRemove: { removed: true },
+              }[method]
+              return { ok: true, json: { output } }
+            }
             if (method === "lookup" || method === "hover") queries.push(input)
             calls.push([options.server, id, method].join("/"))
             if (method.startsWith("log")) {
@@ -165,6 +205,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
               if (method === "logPreview" && pause) await pause
             }
             const output = {
+              bookmarks: ["main", "feature"], changedFiles: [{ path: "one.ts", status: "modified" }],
+              squashDetails: { sourceDescription: logRows[0].description, parents: [logRows[1]] },
               log: { commits: logRows, hasMore: false }, logPreview: { patch }, logRebase: { rebased: true },
               overview: { text: "Working copy", revisions: [revision, { ...revision, current: false, depth: 1, immutable: true }],
                 lines: { modified: 7, added: 3, deleted: 0 } },
@@ -181,21 +223,56 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
             assert.ok(output, method)
             return { ok: true, json: { output } }
           },
-          async RequestAsync(method: string, path: string, body: { text?: string }, options: { server: string }) {
+          async RequestAsync(method: string, path: string, body: { text?: string }, options: { server: string; directory: string }) {
             assert.equal(options.server, "remote")
+            if (path === "/api/location") {
+              assert.equal(method, "GET")
+              assert.equal(options.directory, "/work")
+              duringLocation?.()
+              return { ok: true, json: { directory: options.directory, project } }
+            }
+            if (path.endsWith("/move")) {
+              moves.push({ method, path, ...body, server: options.server, source: options.directory })
+              return { ok: true, status: 204 }
+            }
+            if (options.directory === "/two") {
+              if (path.endsWith("/active")) return { ok: true, json: { data: blocker === "active" ? { ses_old: {} } : {} } }
+              const busy = blocker && path.includes(blocker) || blocker === "late" && path.includes("terminal") &&
+                workspaceCalls.at(-1)?.method === "workspaceMove"
+              return { ok: true, json: { data: busy ? [{ status: "running" }] : [] } }
+            }
             if (path.endsWith("/prompt")) prompts.push(path + ":" + body.text)
             if (path.includes("/message?")) return { ok: true, json: { data: [{ id: "msg_inherited" }], cursor: {} } }
             return { ok: true, json: { data: path.endsWith(origin.id) ? origin : child } }
           },
         },
-        Toast: { Show: () => ({ Dismiss() {} }), Success() {}, Info() {}, Error: (_: string, error: string) => errors.push(error) },
-        System: { RandomId: () => "question", CopyText: (text: string) => copied.push(text) }, Tabs: { Open() {} },
+        Toast: { Show: () => ({ Dismiss() {} }), Success(title: string) { successes.push(title) }, Info() {},
+          Error: (_: string, error: string) => errors.push(error) },
+        System: { RandomId: () => "question", CopyText: (text: string) => copied.push(text) },
+        Tabs: { List: () => draftTabs, Open(spec: Options) {
+          if (spec.sessionId) return
+          assert.equal(spec.focus, false, "focused opens reapply Desktop's new-worktree default")
+          const id = `new-tab-${draftTabs.length}`
+          const server = tabServerOverride ?? (spec.server === "sidecar" ? "local" : spec.server)
+          tabFrames.push(() => {}, () => draftTabs.push({ ...spec, server, kind: "draft", active: false, id }))
+          return id
+        }, Focus(id: string) {
+          const target = draftTabs.find(t => t.id === id)
+          assert.ok(target, "remote plugins cannot focus a tab until it exists")
+          tabFrames.push(() => {}, () => {
+            draftTabs.find(t => t.active)!.text = composerText
+            draftTabs.forEach(t => { t.active = t.id === id })
+            location = { ...location, directory: target.directory }
+            composerText = ""
+          })
+        } },
       },
       AddCommand(spec: { id: string; run: typeof fork }) {
         commands.set(spec.id, spec)
         if (spec.id === "side.new") fork = spec.run
       },
       AddSlot(spec: { at: string; render: (view: object) => unknown }) {
+        slots.set(spec.at, spec)
         if (spec.at === "window.bottom") render = () => JSON.stringify(spec.render(view))
       },
       CreateSignal: () => signal, CreateEditor: () => {
@@ -836,6 +913,275 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     panels.get("jj-log")!.onClose({ sessionId: s.id })
     assert.equal(delayed.size, 0)
     assert.deepEqual(errors, [])
+
+    const move = commands.get("session.move-local")!
+    assert.equal(move.title, "Move session to local repository")
+    assert.equal(move.requiresSession, true)
+    assert.equal(move.enabled(), true)
+    s.busy = true
+    assert.equal(move.enabled(), false)
+    await move.run()
+    s.busy = false
+    s.parentId = "ses_root"
+    assert.equal(move.enabled(), false)
+    await move.run()
+    s.parentId = ""
+    duringLocation = () => { location.kind = "home" }
+    await move.run()
+    assert.equal(move.enabled(), false)
+    location.kind = "session"
+    duringLocation = () => { s.busy = true }
+    await move.run()
+    s.busy = false
+    duringLocation = undefined
+    project.id = "different"
+    await move.run()
+    assert.match(errors.pop()!, /Could not verify/)
+    project.id = "p"
+    project.canonical = "/work"
+    await move.run()
+    assert.deepEqual(moves, [])
+    project.canonical = "/main"
+    await move.run()
+    assert.deepEqual(moves, [{ method: "POST", path: "/api/session/ses_parent/move", directory: "/main", server: "remote", source: "/work" }])
+    assert.equal(successes.at(-1), "Moved session to local repository")
+
+    location.kind = "home"
+    assert.ok(!commands.get("jj.log")!.requiresSession)
+    commands.get("jj.log")!.run()
+    assert.equal(dialog, "jj-log-home")
+    const home = () => {
+      controls.length = 0
+      return JSON.stringify(dialogs.get("jj-log-home")!.render(view))
+    }
+    const press = async (keyName: string) => {
+      const frame = controls.find(c => c.key === "jello-log")!
+      assert.ok(frame.keys.includes(keyName), keyName)
+      await frame.onKey({ keyName })
+    }
+    assert.match(home(), /Reading JJ log/)
+    await drain()
+    assert.match(home(), /one@  two@/)
+    await press("j")
+    home()
+    await load()
+    assert.match(home(), /2 files/)
+    assert.equal(logCalls.at(-1)?.commitID, logRows[1].commitID)
+    assert.equal(draftTabs.length, 0)
+    const chooseWorkspaceAction = async () => {
+      home()
+      await controls.filter(c => c.onContextMenu)[1].onContextMenu({ x: 1, y: 2 })
+      await drain()
+    }
+    confirm = false
+    await chooseWorkspaceAction()
+    assert.equal(menuItems.filter(c => c.title.startsWith("Open workspace draft")).length, 2)
+    assert.equal(menuItems.filter(c => c.title.startsWith("Cleanup Workspace")).length, 2)
+    assert.ok(menuItems.some(c => c.title === "Describe" && c.keys === "Enter" && c.enabled))
+    for (const title of ["New change", "Edit", "Set bookmark", "Rebase onto…", "Git push", "Abandon"])
+      assert.ok(menuItems.some(c => c.title === title && c.enabled), title)
+    assert.ok(!menuItems.some(c => c.title === "Diff against default branch" || c.title === "Commit working copy"))
+    assert.match(cleanupBody, /ignored files.*Old \(archived\)/s)
+    assert.deepEqual(workspaceCalls.map(c => c.method), ["workspaceInspect"])
+    assert.equal(workspaceCalls[0].root, "/two")
+    confirm = true
+    for (blocker of ["active", "inbox", "/job", "/terminal", "/shell", "/pty"]) {
+      await chooseWorkspaceAction()
+      assert.equal(workspaceCalls.at(-1)?.method, "workspaceInspect")
+      assert.ok(errors.pop())
+    }
+    blocker = "late"
+    await chooseWorkspaceAction()
+    assert.equal(workspaceCalls.at(-1)?.method, "workspaceMove")
+    assert.match(errors.pop()!, /Sessions moved to main/)
+    blocker = ""
+    await chooseWorkspaceAction()
+    assert.deepEqual(workspaceCalls.slice(-3).map(c => c.method), ["workspaceInspect", "workspaceMove", "workspaceRemove"])
+    assert.equal(workspaceCalls.at(-1)?.token, "moved")
+    dialogs.get(dialog)!.onDismiss()
+    for (const at of ["home.main", "new-session.composer.after"]) {
+      location.kind = at === "home.main" ? "home" : "draft"
+      controls.length = 0
+      slots.get(at)!.render(view, location)
+      const worktrees = controls.find(c => c.text === "Choose worktree")
+      if (location.kind === "draft") {
+        worktrees!.onPress()
+        assert.deepEqual(hostCommands, ["session.location.select"])
+      } else assert.equal(worktrees, undefined)
+      controls.find(c => c.text === "JJ Log")!.onPress()
+      home()
+      await drain()
+      if (at === "home.main") dialogs.get(dialog)!.onDismiss()
+    }
+    draftTabs.push({ ...location, id: "original", active: true })
+    composerText = "Keep my draft"
+    const form = (id: string) => {
+      assert.equal(dialog, id)
+      controls.length = 0
+      return JSON.stringify(dialogs.get(id)!.render(view))
+    }
+    const resumeLog = async () => {
+      assert.equal(dialog, "jj-log-home")
+      home()
+      await drain()
+      home()
+      assert.equal(composerText, "Keep my draft")
+      assert.equal(draftTabs.length, 1)
+    }
+    home()
+    await press("j")
+    home()
+    await press("Enter")
+    assert.match(form("message"), /Describe change/)
+    assert.equal(controls.find(c => c.editor)!.editor.Text(), "Second revision")
+    controls.find(c => c.text === "Cancel")!.onPress()
+    await resumeLog()
+    assert.equal(changes.length, 0, "cancel leaves the revision unchanged")
+    await press("j")
+    home()
+    await press("Enter")
+    await press("e")
+    await press("a")
+    assert.equal(dialog, "jj-log-home", "immutable revisions cannot be described")
+    assert.equal(changes.length, 0)
+    await press("k")
+    home()
+    const description = "New description"
+    const reads = logCalls.filter(c => c.method === "log").length
+    await press("Enter")
+    form("message")
+    controls.find(c => c.editor)!.editor.SetText(description)
+    await controls.find(c => c.text === "Save")!.onPress()
+    const secondTarget = { server: "remote", directory: "/work", commitID: logRows[1].commitID }
+    assert.deepEqual(changes, [{ method: "describe", ...secondTarget, message: description }])
+    await resumeLog()
+    assert.equal(focused, "jello-log")
+    assert.equal(logCalls.filter(c => c.method === "log").length, reads + 1)
+    await press("shift+b")
+    form("bookmark")
+    await drain()
+    form("bookmark")
+    controls.find(c => c.editor)!.editor.SetText("draft-bookmark")
+    form("bookmark")
+    await controls.find(c => c.text === "Create bookmark")!.onPress()
+    assert.deepEqual(changes.at(-1), { method: "setBookmark", ...secondTarget, name: "draft-bookmark" })
+    await resumeLog()
+    await press("shift+l")
+    assert.match(form("log-revset"), /Workspaces/)
+    dialogs.get(dialog)!.onDismiss()
+    await resumeLog()
+    confirm = false
+    await press("a")
+    await press("shift+g")
+    assert.equal(changes.length, 2, "cancelling abandon and push sends no writes")
+    confirm = true
+    await press("shift+g")
+    assert.deepEqual(changes.at(-1), { method: "gitPush", ...secondTarget })
+    await resumeLog()
+    await press("a")
+    assert.deepEqual(changes.at(-1), { method: "abandon", ...secondTarget })
+    await resumeLog()
+    await press("e")
+    assert.deepEqual(changes.at(-1), { method: "edit", ...secondTarget })
+    await resumeLog()
+    await press("c")
+    form("message")
+    await drain()
+    assert.match(form("message"), /one.ts/)
+    controls.find(c => c.editor)!.editor.SetText("From draft")
+    form("message")
+    await controls.find(c => c.text === "Commit")!.onPress()
+    assert.deepEqual(changes.at(-1), { method: "commit", server: "remote", directory: "/work", message: "From draft" })
+    await resumeLog()
+    await press("shift+s")
+    form("squash")
+    await drain()
+    form("squash")
+    await controls.find(c => c.text === "Squash below")!.onPress()
+    assert.deepEqual(changes.at(-1), { method: "squashBelow", server: "remote", directory: "/work",
+      commitID: logRows[0].commitID, parentID: logRows[1].commitID, message: "Second revision\n\nFirst revision" })
+    await resumeLog()
+    await press("r")
+    home()
+    await press("End")
+    home()
+    await press("Enter")
+    assert.equal(logCalls.at(-1)?.method, "logRebase")
+    assert.equal(logCalls.at(-1)?.commitID, logRows[0].commitID)
+    assert.equal(logCalls.at(-1)?.destinationID, logRows[2].commitID)
+    await resumeLog()
+    await press("j")
+    home()
+    assert.ok(controls.some(c => c.help === "New change (n)"))
+    await press("n")
+    assert.deepEqual(changes.at(-1), { method: "newChange", ...secondTarget })
+    await resumeLog()
+    assert.ok(controls.find(c => c.key === "jello-log")!.keys.includes("c"), "new selects the working copy")
+    await press("j")
+    home()
+    frame = () => { tabFrames.shift()?.(); return 1 / 60 }
+    await press("w")
+    await drain()
+    assert.equal(dialog, "")
+    assert.equal(workspaceCalls.at(-1)?.commitID, logRows[1].commitID)
+    assert.equal(draftTabs.length, 2)
+    assert.equal(draftTabs[0].text, "Keep my draft")
+    assert.equal(draftTabs[1].active, true)
+    assert.equal(draftTabs[1].server, "remote")
+    assert.equal(draftTabs[1].directory, "/new")
+    assert.equal(location.directory, "/new")
+    assert.equal(composerText, "Keep my draft")
+    // Return to the original draft and choose one of two existing workspaces
+    // on the same revision. This must never issue another workspaceCreate.
+    draftTabs[1].active = false
+    draftTabs[0].active = true
+    location.directory = "/work"
+    commands.get("jj.log")!.run()
+    home()
+    await drain()
+    menuChoice = "Open workspace draft · one"
+    const beforeOpen = workspaceCalls.length
+    await chooseWorkspaceAction()
+    assert.deepEqual(workspaceCalls.slice(beforeOpen), [{ method: "workspaceOpen", server: "remote",
+      directory: "/work", root: "/one", name: "one", commitID: logRows[1].commitID }])
+    assert.equal(location.directory, "/one")
+    assert.equal(composerText, "Keep my draft")
+    assert.equal(dialog, "")
+    // Desktop 2.6.7 exposes the built-in server as "sidecar" through Route
+    // and slot props, but as "local" through the tab list.
+    draftTabs.forEach(t => { t.active = false })
+    location = { kind: "draft", server: "sidecar", directory: "/work" }
+    draftTabs.push({ ...location, server: "local", id: "local-original", active: true })
+    controls.length = 0
+    slots.get("new-session.composer.after")!.render(view, location)
+    controls.find(c => c.text === "JJ Log")!.onPress()
+    home()
+    await drain()
+    home()
+    await press("w")
+    await drain()
+    assert.equal(location.directory, "/new", "the local workspace is selected automatically")
+    assert.equal(draftTabs.at(-1)!.server, "local")
+    assert.equal(draftTabs.at(-1)!.active, true)
+    assert.equal(successes.at(-1), "Draft in new")
+    assert.equal(composerText, "Keep my draft")
+    assert.equal(dialog, "")
+    assert.deepEqual(errors, [])
+
+    // A genuinely different server still must not receive the draft text.
+    tabServerOverride = "other"
+    draftTabs.forEach(t => { t.active = t.id === "local-original" })
+    location.directory = "/work"
+    commands.get("jj.log")!.run()
+    home()
+    await drain()
+    home()
+    await press("w")
+    await drain()
+    assert.match(errors.pop()!, /Could not select it/)
+    assert.equal(draftTabs.at(-1)!.active, false)
+    assert.equal(location.directory, "/work")
+    assert.equal(composerText, "Keep my draft")
   } finally {
     await rm(root, { recursive: true, force: true })
   }

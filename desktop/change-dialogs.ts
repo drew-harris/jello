@@ -2,17 +2,18 @@ import ui = require("@rune/ui")
 import { matchingBookmarks } from "../src/features/jj/tree/bookmark-completion"
 import { squashDescription, type SquashDetails } from "../src/features/jj/tree/squash-model"
 import type { TreeCommit } from "../src/features/jj/tree/model"
-import { button, feedback, hint, type Host } from "./host"
+import { button, feedback, hint, type Host, type Location } from "./host"
+import { finishLogDialog } from "./log/dialog"
 
 export function setupChangeDialogs(h: Host) {
   const { ctx } = h
   const { Dialog } = ctx.services
   const input = ctx.CreateEditor()
   const changed = ctx.CreateSignal()
-  let target: { s: Session; row: TreeCommit } | undefined
+  let target: { s: Location; row: TreeCommit } | undefined
   let cursor = -1
   let parentID = ""
-  const bookmarks = (s: Session) => h.read<string[]>(s, "jj:bookmarks", () => h.jj(s, "bookmarks"), 0)
+  const bookmarks = (s: Location) => h.read<string[]>(s, "jj:bookmarks", () => h.jj(s, "bookmarks"), 0)
   input.Changed.Connect(() => { cursor = -1; changed.Fire() })
   input.KeyPressed.Connect(key => {
     if (!target || !Dialog.IsOpen("bookmark")) return
@@ -28,8 +29,9 @@ export function setupChangeDialogs(h: Host) {
     cursor = from < 0 ? direction > 0 ? 0 : names.length - 1 : (from + direction + names.length) % names.length
     changed.Fire()
   })
-  const cancel = (busy: boolean) => button("Cancel", () => Dialog.Close(), busy)
-  ctx.AddDialog({ id: "bookmark", size: "medium", render() {
+  const cancel = (busy: boolean) => button("Cancel", () => finishLogDialog(h, target?.s), busy)
+  const onDismiss = () => finishLogDialog(h, target?.s, true)
+  ctx.AddDialog({ id: "bookmark", size: "medium", onDismiss, render() {
     changed.Version()
     const current = target
     if (!current || !h.current(current.s)) return
@@ -44,11 +46,11 @@ export function setupChangeDialogs(h: Host) {
     const busy = !!h.working(s)
     const disabled = !chosen || busy || q.pending || !!q.error
     const save = async () => {
-      if (disabled || current !== target) return
+      if (disabled || current !== target || !Dialog.IsOpen("bookmark")) return
       const done = await h.act(s, "Setting bookmark…", async () => {
         await h.jj(s, "setBookmark", { commitID: row.commitID, name: chosen })
       })
-      if (done && target === current && Dialog.IsOpen("bookmark")) Dialog.Close()
+      if (done && target === current && Dialog.IsOpen("bookmark")) finishLogDialog(h, s)
     }
     return ui.col({ w: "full", pad: 18, gap: 10 }, [
       ui.text("Set bookmark", { weight: "semibold" }),
@@ -73,7 +75,7 @@ export function setupChangeDialogs(h: Host) {
     ])
   } })
   const message = ctx.CreateEditor()
-  ctx.AddDialog({ id: "squash", size: "medium", render() {
+  ctx.AddDialog({ id: "squash", size: "medium", onDismiss, render() {
     changed.Version()
     const current = target
     if (!current || !h.current(current.s)) return
@@ -92,11 +94,11 @@ export function setupChangeDialogs(h: Host) {
     const busy = !!h.working(s)
     const disabled = busy || !parent || parent.immutable || q.pending || !!q.error
     const submit = async () => {
-      if (disabled || current !== target) return
+      if (disabled || current !== target || !Dialog.IsOpen("squash")) return
       const done = await h.act(s, "Squashing change…", async () => {
         await h.jj(s, "squashBelow", { commitID, parentID: parent.commitID, ...(combined && { message: message.Text() }) })
       })
-      if (done && target === current && Dialog.IsOpen("squash")) Dialog.Close()
+      if (done && target === current && Dialog.IsOpen("squash")) finishLogDialog(h, s)
     }
     return ui.col({ w: "full", pad: 18, gap: 10 }, [
       ui.text("Squash below", { weight: "semibold" }),
@@ -119,7 +121,7 @@ export function setupChangeDialogs(h: Host) {
         ui.button({ variant: "contrast", text: "Squash below", disabled, loading: busy, onPress: submit })]),
     ])
   } })
-  return (id: "squash" | "bookmark", s: Session, row: TreeCommit) => {
+  return (id: "squash" | "bookmark", s: Location, row: TreeCommit) => {
     if (!h.current(s)) return
     target = { s, row }
     parentID = ""

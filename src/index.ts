@@ -11,10 +11,8 @@ export default Plugin.define({
   id: "jello",
   async setup(ctx) {
     await setupJJ(ctx)
-    await setupJJWorktrees(ctx)
     await setupSide(ctx)
     await setupArtifacts(ctx)
-    const cleanupIntelligence = await setupIntelligence(ctx)
     await ctx.rpc.register(Hello, {
       greet: async (input) => {
         const { name } = input as { name: string }
@@ -22,6 +20,16 @@ export default Plugin.define({
         return { text: `Hello ${name}, from the Jello server part (OpenCode ${ctx.app.version}).` }
       },
     })
-    return cleanupIntelligence
+    const cleanupWorktrees = await setupJJWorktrees(ctx)
+    try {
+      const cleanupIntelligence = await setupIntelligence(ctx)
+      return () => {
+        cleanupWorktrees?.()
+        cleanupIntelligence()
+      }
+    } catch (error) {
+      cleanupWorktrees?.()
+      throw error
+    }
   },
 })

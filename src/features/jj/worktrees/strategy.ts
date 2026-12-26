@@ -10,8 +10,9 @@ import type { JJWorktreeOptions } from "./options.ts"
 import { absolutePath, contains, jjRepository, missing } from "./repository.ts"
 
 export const JJ_WORKTREE_STRATEGY = "jello.jj"
-const template = `'{"name":' ++ json(name) ++ ',"root":' ++ json(root) ++ '}\n'`
-interface Workspace { name: string; root: string | null }
+export const visibleCommit = (id: string) => `exactly(commit_id(${id}) & ::visible_heads(), 1)`
+const template = `'{"name":' ++ json(name) ++ ',"root":' ++ json(root) ++ ',"commitID":' ++ json(target.commit_id()) ++ '}\n'`
+interface Workspace { name: string; root: string | null; commitID: string }
 
 // Shared only within this server process, across location-scoped plugin instances.
 // This is not a cross-server lock and does not serialize unrelated JJ actions.
@@ -28,11 +29,7 @@ function mutate<T>(store: string, signal: AbortSignal, work: () => Promise<T>): 
   return abortable(pending, signal)
 }
 
-export function createJJWorktreeStrategy(
-  canonical: string,
-  options: JJWorktreeOptions,
-  beforeRemove?: (directory: string, signal: AbortSignal) => Promise<void>,
-): WorktreeDefinition {
+export function workspaceTools(canonical: string, options: JJWorktreeOptions) {
   const jj = (args: string[], cwd: string, signal: AbortSignal, write = false) => runJJ(args, {
     cwd, signal, timeout: write ? options.writeTimeoutMs : options.readTimeoutMs, maxBuffer: options.maxOutputBytes,
   }, options.command)
@@ -69,10 +66,71 @@ export function createJJWorktreeStrategy(
         throw new Error("JJ returned an invalid workspace record.")
       }
       if (value.root !== null) absolutePath(value.root)
+      validateCommitID(value.commitID)
       return value
     })
   }
 
+  // Both native removal and Log cleanup must go through this store lock and
+  // the same two-way checks. Never remove by a name from a previous listing.
+  async function removal<T>(directory: string, signal: AbortSignal, check: (
+    target: Awaited<ReturnType<typeof repository>>, workspace: Workspace,
+  ) => Promise<{ result: T; remove: boolean; beforeDelete?: () => Promise<void> }>) {
+    const requested = absolutePath(directory)
+    if ((await lstat(requested)).isSymbolicLink()) throw new Error("Refusing to remove a workspace through a symlink.")
+    const target = await repository(requested, signal)
+    if (await realpath(requested) !== target.root) throw new Error("Remove requires the exact JJ workspace root.")
+    if (target.main || target.root === target.canonical || contains(target.root, target.store) || contains(target.root, target.canonical))
+      throw new Error("Cannot remove the main or canonical JJ workspace.")
+    const stamp = await lstat(target.root)
+    async function verify(beforeDelete?: () => Promise<void>) {
+      const records = await workspaces(target.canonical, signal)
+      let selected: Workspace | undefined
+      for (const record of records) {
+        signal.throwIfAborted()
+        if (!record.root) continue
+        if (record.root !== target.root && contains(target.root, record.root))
+          throw new Error("Move nested JJ workspaces out before removing their parent.")
+        let root: string
+        try { root = await realpath(record.root) } catch (error) { if (!missing(error)) throw error; continue }
+        if (root === target.root) {
+          if (selected || record.root !== target.root) throw new Error("Ambiguous JJ workspace registration.")
+          selected = record
+        } else if (contains(target.root, root)) throw new Error("Move nested JJ workspaces out before removing their parent.")
+      }
+      if (!selected) throw new Error("This directory is not a registered JJ workspace. No files were removed.")
+      await beforeDelete?.()
+      const current = await repository(requested, signal)
+      const now = await lstat(target.root)
+      if (current.root !== target.root || current.store !== target.store || current.main || current.canonical !== target.canonical ||
+          !now.isDirectory() || now.dev !== stamp.dev || now.ino !== stamp.ino ||
+          !(await lstat(join(target.root, ".jj"))).isDirectory() || !(await lstat(join(target.root, ".jj", "repo"))).isFile())
+        throw new Error("Workspace identity changed during removal.")
+      return selected
+    }
+    return mutate(target.store, signal, async () => {
+      await capabilities(target.canonical, signal)
+      const selected = await verify()
+      const { result, remove, beforeDelete } = await check(target, selected)
+      if (remove) {
+        const latest = await verify(beforeDelete)
+        if (latest.name !== selected.name || latest.commitID !== selected.commitID)
+          throw new Error("Workspace changed during removal. Refresh and review it again.")
+        signal.throwIfAborted()
+        await jj(["workspace", "remove", "--", latest.name], target.canonical, signal, true)
+      }
+      return result
+    })
+  }
+  return { repository, jj, workspaces, capabilities, removal }
+}
+
+export function createJJWorktreeStrategy(
+  canonical: string,
+  options: JJWorktreeOptions,
+  beforeRemove?: (directory: string, signal: AbortSignal) => Promise<void>,
+): WorktreeDefinition {
+  const { repository, jj, workspaces, capabilities, removal } = workspaceTools(canonical, options)
   return {
     id: JJ_WORKTREE_STRATEGY,
     async list(sourceDirectory, { signal }) {
@@ -132,7 +190,9 @@ export function createJJWorktreeStrategy(
             else {
               if (commits.length !== 1) throw new Error("The starting ref must resolve to exactly one JJ revision.")
               validateCommitID(commits[0])
-              args.push(`--revision=${commits[0]}`)
+              // A log selection can be rewritten by workspace add's own
+              // snapshot. Preserve its visibility guard in the write.
+              args.push(`--revision=${ref === visibleCommit(commits[0]) ? ref : `commit_id(${commits[0]})`}`)
             }
           }
         }
@@ -146,23 +206,7 @@ export function createJJWorktreeStrategy(
       })
     },
     async remove(input, { signal }) {
-      const requested = absolutePath(input.directory)
-      if ((await lstat(requested)).isSymbolicLink()) throw new Error("Refusing to remove a workspace through a symlink.")
-      const target = await repository(requested, signal)
-      if (await realpath(requested) !== target.root) throw new Error("Remove requires the exact JJ workspace root.")
-      if (target.main || target.root === target.canonical) throw new Error("Cannot remove the main or canonical JJ workspace.")
-      await mutate(target.store, signal, async () => {
-        await capabilities(target.canonical, signal)
-        const records = await workspaces(target.canonical, signal)
-        let selected: Workspace | undefined
-        for (const record of records) {
-          if (!record.root) continue
-          let root: string
-          try { root = await realpath(record.root) } catch (error) { if (missing(error)) continue; throw error }
-          if (root === target.root) selected = record
-          else if (contains(target.root, root)) throw new Error("Move nested JJ workspaces out before removing their parent.")
-        }
-        if (!selected) throw new Error("This directory is not a registered JJ workspace. No files were removed.")
+      await removal(input.directory, signal, async target => {
         await beforeRemove?.(target.root, signal)
         if (!input.force) {
           const { stdout } = await jj(["log", "--no-graph", "-r", "@", "-T", "empty"], target.root, signal, true)
@@ -188,11 +232,7 @@ export function createJJWorktreeStrategy(
             throw new Worktree.OperationError({ message: "This workspace has untracked/ignored files, or their safety could not be verified. Force removal deletes those files permanently.", forceRequired: true })
           }
         }
-        // Revalidate immediately before the destructive command. Never use rm or
-        // workspace forget as a fallback, and never auto-update stale checkouts.
-        const current = await repository(requested, signal)
-        if (current.root !== target.root || current.store !== target.store || current.main) throw new Error("Workspace identity changed during removal.")
-        await jj(["workspace", "remove", "--", selected.name], target.canonical, signal, true)
+        return { result: undefined, remove: true }
       })
     },
   }

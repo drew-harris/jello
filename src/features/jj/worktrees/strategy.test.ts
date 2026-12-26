@@ -1,14 +1,16 @@
 import { strict as assert } from "node:assert"
 import { execFile } from "node:child_process"
-import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { createJJWorktreeStrategy } from "./strategy"
 import { worktreeOptions } from "./options"
 import { jjRepository } from "./repository"
 import { setupJJWorktrees } from "./server"
+import { workspaceActions } from "./cleanup"
 import type { Plugin } from "@opencode/plugin"
 import type { WorktreeDefinition } from "@opencode/plugin/promise/worktree"
 
@@ -204,12 +206,14 @@ test("non-colocated and renamed workspaces, duplicate basenames, missing roots a
 test("setup registers only for JJ and supports disabling without touching a broken repository", async () => fixture(async ({ root, base }) => {
   let registered = 0
   const ctx = (directory: string, options: unknown = {}) => ({
-    options, location: { project: { canonical: directory } },
+    options, location: { directory, project: { canonical: directory } },
     worktree: { transform: async (fn: (editor: { add(): void }) => void) => fn({ add: () => { registered++ } }) },
   }) as unknown as Plugin.Context
-  await setupJJWorktrees(ctx(root))
+  const stopJJ = await setupJJWorktrees(ctx(root))
   assert.equal(registered, 1)
-  await setupJJWorktrees(ctx(base))
+  const stopGit = await setupJJWorktrees(ctx(base))
+  stopJJ?.()
+  stopGit?.()
   await setupJJWorktrees(ctx("/does-not-exist", { jjWorktrees: false }))
   assert.equal(registered, 1)
   const broken = join(base, "broken")
@@ -218,13 +222,56 @@ test("setup registers only for JJ and supports disabling without touching a brok
   assert.equal(registered, 1)
 }))
 
+test("an open Git checkout switches to JJ and back without replacing the host strategy", async () => fixture(async ({ base, root }) => {
+  const marker = join(root, ".jj")
+  const saved = join(base, "saved-jj")
+  await rename(marker, saved)
+  let selected: WorktreeDefinition | undefined
+  let replay!: () => void
+  const ctx = {
+    options: {}, location: { directory: root, project: { canonical: root, id: "project" } },
+    worktree: {
+      transform: async (fn: (editor: { add(strategy: WorktreeDefinition): void }) => void) => {
+        replay = () => {
+          selected = undefined
+          fn({ add: (strategy) => { selected = strategy } })
+        }
+        replay()
+      },
+      reload: async () => replay(),
+    },
+  }
+  const stop = await setupJJWorktrees(ctx as unknown as Plugin.Context)
+  assert.ok(stop)
+  const expectJJ = async (enabled: boolean) => {
+    for (let i = 0; i < 100 && !!selected !== enabled; i++) await delay(20)
+    assert.equal(selected?.id, enabled ? "jello.jj" : undefined)
+  }
+  try {
+    await expectJJ(false)
+    await mkdir(marker)
+    await expectJJ(true)
+    await assert.rejects(selected!.create({ sourceDirectory: root, directory: join(base, "blocked") }, context()), /metadata is incomplete/)
+    await rm(marker, { recursive: true })
+    await expectJJ(false)
+    await rename(saved, marker)
+    await expectJJ(true)
+    assert.deepEqual(await selected!.list(root, context()), [{ directory: root, type: "root" }])
+    await rename(marker, saved)
+    await expectJJ(false)
+  } finally { stop() }
+  await rename(saved, marker)
+  await delay(150)
+  assert.equal(selected, undefined)
+}))
+
 test("server registration protects busy sessions across pages, including force removal", { timeout: 30_000 }, async () => fixture(async ({ base, root }) => {
   let registered!: WorktreeDefinition
   let busy = true
   const pages: unknown[] = []
   const directory = join(base, "session-workspace")
-  await setupJJWorktrees({
-    options: {}, location: { project: { canonical: root, id: "project" } },
+  const stop = await setupJJWorktrees({
+    options: {}, location: { directory: root, project: { canonical: root, id: "project" } },
     worktree: { transform: async (fn: (editor: { add(strategy: WorktreeDefinition): void }) => void) => fn({ add: (strategy) => { registered = strategy } }) },
     session: { list: async (input: { cursor?: string }) => {
       pages.push(input)
@@ -233,6 +280,7 @@ test("server registration protects busy sessions across pages, including force r
       } : { data: [], cursor: { next: "page-2" } }
     } },
   } as unknown as Plugin.Context)
+  stop?.()
   await registered.create({ sourceDirectory: root, directory }, context())
   await assert.rejects(registered.remove({ directory, force: true }, context()), /running OpenCode session/)
   await access(directory)
@@ -244,10 +292,122 @@ test("server registration protects busy sessions across pages, including force r
 
 test("unidentified global projects cannot create under an unstable project identity", async () => fixture(async ({ root, base }) => {
   let registered!: WorktreeDefinition
-  await setupJJWorktrees({
-    options: {}, location: { project: { canonical: root, id: "global" } },
+  const stop = await setupJJWorktrees({
+    options: {}, location: { directory: root, project: { canonical: root, id: "global" } },
     worktree: { transform: async (fn: (editor: { add(strategy: WorktreeDefinition): void }) => void) => fn({ add: (strategy) => { registered = strategy } }) },
   } as unknown as Plugin.Context)
+  stop?.()
   await assert.rejects(registered.create({ sourceDirectory: root, directory: join(base, "no-project") }, context()), /initial commit/)
   await assert.rejects(access(join(base, "no-project")))
 }))
+
+function service(main: string, directory: string) {
+  const session = (id: string, archived = 0) => ({ id, title: id, location: { directory }, time: { busy: 0, idle: 0, archived: archived || undefined } })
+  const chats = [session("a"), session("b", 1)]
+  const moves: string[] = []
+  const find = (id: string) => chats.find(c => c.id === id)!
+  const state = { fail: "", skip: "", refreshed: false }
+  const actions = workspaceActions({
+    options: {}, location: { directory: main, project: { canonical: main, id: "test" } },
+    worktree: { refresh: async () => { state.refreshed = true } },
+    session: {
+      list: async ({ cursor, directory }: { cursor?: string; directory?: string }) => directory
+        ? { data: chats.filter(c => c.location.directory === directory), cursor: {} }
+        : cursor ? { data: chats.slice(1), cursor: {} }
+        : { data: chats.slice(0, 1), cursor: { next: "2" } },
+      get: async ({ sessionID }: { sessionID: string }) => find(sessionID),
+      move: async ({ sessionID, directory }: { sessionID: string; directory: string }) => {
+        moves.push(sessionID)
+        if (sessionID === state.fail) throw new Error("move failed")
+        if (sessionID !== state.skip) find(sessionID).location.directory = directory
+      },
+    },
+  } as unknown as Plugin.Context)
+  return { chats, moves, state, actions, session }
+}
+
+test("cleanup checks identity, pending edits, staged files, busy and nested chats before any move", { timeout: 30_000 }, async () =>
+  fixture(async ({ base, root, jj }) => {
+    const path = join(base, "checkout")
+    await jj(["workspace", "add", "--colocate", "--name", "other", path])
+    const { chats, moves, actions } = service(root, path)
+    const { signal } = context()
+    const head = () => jj(["log", "-r", "@", "--no-graph", "-T", "commit_id"], path)
+    const target = { root: path, name: "other", commitID: await head() }
+    const inspect = () => actions.inspect(root, target, signal)
+    await assert.rejects(actions.inspect(root, { ...target, root }, signal), /current/)
+    await assert.rejects(actions.inspect(root, { ...target, name: "default" }, signal), /changed/)
+    await assert.rejects(actions.inspect(root, { ...target, commitID: "f".repeat(40) }, signal), /changed/)
+    chats[1].time.busy = 12
+    await assert.rejects(inspect(), /running work/)
+    chats[1].time.idle = 13
+    chats[1].location.directory = join(path, "child")
+    await assert.rejects(inspect(), /nested/)
+    chats[1].location.directory = path
+    const review = await inspect()
+    await writeFile(join(path, "tracked.txt"), "important\n")
+    await assert.rejects(actions.move(root, review.token, signal), /changed/)
+    await assert.rejects(actions.move(root, review.token, signal), /expired/)
+    target.commitID = await head()
+    await execute("git", ["add", "tracked.txt"], { cwd: path })
+    await assert.rejects(inspect(), /staged/)
+    assert.deepEqual(moves, [])
+    assert.equal(await readFile(join(path, "tracked.txt"), "utf8"), "important\n")
+  }))
+
+test("cleanup never removes after a changed session set, partial move or unconfirmed move", { timeout: 30_000 }, async () =>
+  fixture(async ({ base, root, jj }) => {
+    const path = join(base, "checkout")
+    await jj(["workspace", "add", "--colocate", "--name", "other", path])
+    const { chats, moves, actions, state, session } = service(root, path)
+    const { signal } = context()
+    await writeFile(join(path, "saved.txt"), "keep in history\n")
+    await mkdir(join(path, "build"))
+    await writeFile(join(path, "build", "ignored"), "only remove after confirmation")
+    const commitID = await jj(["log", "-r", "@", "--no-graph", "-T", "commit_id"], path)
+    const inspect = () => actions.inspect(root, { root: path, name: "other", commitID }, signal)
+    const first = await inspect()
+    assert.equal(first.chats[1].archived, true)
+    await assert.rejects(actions.remove(root, first.token, signal), /expired/)
+    const review = await inspect()
+    chats.push(session("new"))
+    await assert.rejects(actions.move(root, review.token, signal), /sessions changed/)
+    assert.deepEqual(moves, [])
+    chats.pop()
+    state.fail = "b"
+    await assert.rejects(actions.move(root, (await inspect()).token, signal), /1\/2 session moves verified/)
+    assert.deepEqual(chats.map(c => c.location.directory), [root, path])
+    state.fail = ""
+    state.skip = "b"
+    await assert.rejects(actions.move(root, (await inspect()).token, signal), /not finished moving/)
+    state.skip = ""
+    const moved = await actions.move(root, (await inspect()).token, signal)
+    chats.push(session("late"))
+    await assert.rejects(actions.remove(root, moved.token, signal), /sessions changed/)
+    await access(join(path, "build", "ignored"))
+    assert.equal(state.refreshed, false)
+    const retry = await actions.move(root, (await inspect()).token, signal)
+    await actions.remove(root, retry.token, signal)
+    await assert.rejects(access(path))
+    assert.equal(state.refreshed, true)
+    assert.equal(await jj(["file", "show", "-r", commitID, "saved.txt"]), "keep in history\n")
+  }))
+
+test("non-colocated cleanup refuses extra files and rechecks registration after chat moves", { timeout: 30_000 }, async () =>
+  fixture(async ({ base, root, jj }) => {
+    const path = join(base, "linked-only")
+    await jj(["workspace", "add", "--no-colocate", "--name", "linked", path])
+    const { actions, chats } = service(root, path)
+    const { signal } = context()
+    const commitID = await jj(["log", "-r", "@", "--no-graph", "-T", "commit_id"], path)
+    const inspect = () => actions.inspect(root, { root: path, name: "linked", commitID }, signal)
+    await mkdir(join(path, "build"))
+    await writeFile(join(path, "build", "cache"), "ignored")
+    await assert.rejects(inspect(), /untracked or ignored/)
+    await rm(join(path, "build"), { recursive: true })
+    const moved = await actions.move(root, (await inspect()).token, signal)
+    assert.ok(chats.every(c => c.location.directory === root))
+    await jj(["workspace", "rename", "replacement"], path)
+    await assert.rejects(actions.remove(root, moved.token, signal), /changed/)
+    await access(join(path, "tracked.txt"))
+  }))

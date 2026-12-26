@@ -148,6 +148,7 @@ for workspace configuration. The existing `jjDiffBase`, `jjStackPrefix`,
 | Peek source | Click a TypeScript or JavaScript symbol to enable the query toolbar. Use **F12** for definitions, **Shift+F12** for references and **Shift+K** for hover information. **Alt+Left/Right** navigates history. In a source card, click a symbol for hover information or ⌘-click for its definition. |
 | Side chat | **+ Side chat**, **⌘⌥N**, `/side`, or `/side question`. Only the child receives the question. Both sessions share files. |
 | Sessions | `/sessions` shows the project tree, recovery controls and Relay inbox. Relay saves completed work for the parent; **Attach Relay** adds it to the parent's draft for review. |
+| Move session to local repository | In the command palette, run **Move session to local repository** to move the idle session to the project’s main checkout on the same server. The worktree and its files stay in place. |
 | Preferences | **Settings → Jello** controls JJ status, review layout, wrapping and side-chat visibility. Choose **Sonokai** under Appearance. |
 
 Use Ctrl in place of ⌘ on Windows and Linux. **Hide side chats** uses
@@ -178,17 +179,35 @@ Inspired by [jjui](https://github.com/idursun/jjui). The graph starts at the
 working copy when it’s in the log. Circles are mutable changes, diamonds are
 immutable, and a dotted line means a parent is outside the current view.
 
+On Home or New Session, choose a directory and click **JJ Log** or press
+**⌘⇧J**. Select a revision and press **n** or click **+** to create a child
+change in that checkout. The log selects the new working copy and leaves
+the chat draft intact. Press **?** for actions, including Describe, Edit,
+Set bookmark, Squash, Rebase, Commit, Abandon and Git push. The popup
+supports patch previews and comparisons. Full JJ Diff uses the session panel.
+
+On New Session, **Choose worktree** (⌘⌥O) selects an existing workspace for
+the current draft. **from HEAD** selects a base branch for a new worktree.
+
+Workspace labels end in `@`. Hover for full names and paths, or search by
+either. Right-click a revision and choose **Open workspace draft** to open
+an existing workspace in a separate tab. Choose **Cleanup Workspace…** for the
+specific linked workspace. [Review the cleanup safeguards](docs/jj-worktrees.md#cleanup-from-jj-log)
+before confirming: linked chats move to main and ignored files can be lost.
+
 | Keys | Action |
 | --- | --- |
+| **w** | Create a workspace with the selected commit as its parent and automatically switch to a new draft there. The original draft keeps its text and attachments. |
 | **j / k**, **↓ / ↑** | Move through revisions or files. **Shift+J / K** follows a parent or child in the graph. **@** jumps to the working copy. |
 | **Ctrl+D / Ctrl+U** | Scroll the diff preview down / up half a page while keeping the selected revision or file. |
 | **/**, **Shift+L** | Search loaded revisions locally, or edit the JJ revset. In the revset picker, use **↑ / ↓** for presets and recent queries, **Tab** to edit, **Enter** to apply. An empty revset restores the default. |
 | **p**, **Shift+P** | Toggle the preview or move it below the graph. Narrow panes stack automatically. **Ctrl+H** enlarges the preview. Use **? → Shrink preview** to shrink it. |
-| **l / h**, **d** | Browse changed files, return to the graph, or open the selection in JJ Diff. |
-| **Space**, **Esc** | Pin a comparison base, then move to preview the difference from that snapshot. **d** opens the exact pair. **Esc** backs out of the current mode. |
+| **l / h**, **d** | Browse changed files, return to the graph, or show the selected diff (preview in the popup, full JJ Diff in a session). |
+| **Space**, **Esc** | Pin a comparison base, then move to preview the difference from that snapshot. **Esc** backs out of the current mode. |
 | **r** | Pick a new parent with **j / k**, then press **Enter** to review and confirm. Only the selected change moves; descendants stay behind and may be rewritten. |
 | **Enter**, **n**, **e**, **c** | Describe, create a child, edit a change, or commit the working copy. |
 | **b**, **Shift+B**, **Shift+S**, **a** | Toggle bookmarked revisions, set a bookmark, squash into a parent, or review an abandon request. |
+| **Shift+G** | Review and confirm a Git push of the selected revision’s bookmarks. |
 
 The log loads in groups of 100 up to 2,000 revisions. **Ctrl+R** refreshes it.
 Moving quickly skips intermediate preview requests. The six most recent
@@ -396,7 +415,8 @@ setting as JJ Diff applies. JJ **0.47.1+** is required on the server.
 Jello registers a JJ worktree adapter automatically in JJ projects. OpenCode's
 normal worktree create/list/refresh/remove flow then manages real **JJ workspaces**
 instead of Git-only checkouts. Requires JJ **0.47.1+** on the server. Ordinary Git
-projects keep their existing adapter.
+projects keep their existing adapter. When you add or remove `.jj` in the main
+checkout, Jello switches the adapter for new worktrees while OpenCode stays open.
 
 New workspaces start from the local `main` bookmark by default. Without `main`,
 they inherit the source's current change, including snapshotted edits. Explicit

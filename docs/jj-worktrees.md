@@ -89,6 +89,49 @@ Changing `from` changes the source workspace, not the configuration root. Local
 plugin option changes are hot-reloaded by OpenCode; use `/reload` when adopting
 new server implementation code, rather than relying on a GUI-only rebuild.
 
+## Switching between Git and JJ
+
+Jello watches the canonical checkout for `.jj` appearing or disappearing. Once
+the filesystem event arrives, new worktrees use JJ when the marker is present
+and the previous adapter (normally Git) when it is absent. This only refreshes
+OpenCode's worktree strategies. It does not convert existing worktrees, move
+sessions, or change files. Finish removing any unwanted JJ workspaces through
+JJ before switching away; keep the JJ store if you need its history.
+
+The watcher is nonrecursive and runs on the server. On filesystems that don't
+deliver change notifications, use `/reload` after switching. If `.jj` exists
+but is incomplete, repair it before creating a workspace.
+
+## Cleanup from JJ Log
+
+On Home, New Session or in a session’s JJ Log, use `working_copies()` to see
+all workspace revisions. Each revision carries its workspace names and paths
+in the existing log response. **w** asks OpenCode to create a workspace and
+verifies its parent against the full selected commit ID before opening a new
+draft. The original draft stays open. Jello copies plain text when it can
+verify the new, empty composer. Attachments and quotes stay in the original.
+
+From another checkout, right-click the revision and choose **Cleanup Workspace…**
+for the desired workspace. Check the directory, commit and list of sessions,
+including archived sessions. **Ignored files in a colocated workspace are
+permanently deleted.** Move anything valuable elsewhere first. JJ keeps the
+snapshotted change. A changed snapshot requires another review.
+
+Cleanup checks the registered JJ name, checkout and store, verifies the
+Git worktree and index when colocated, and refuses main, current, nested,
+conflicted, sparse or otherwise unverifiable targets. Non-colocated cleanup
+requires every file to be in the JJ snapshot. Close drafts and terminals and
+finish jobs, shells and queued work first. Desktop checks activity through the
+selected server’s API; missing activity information stops cleanup.
+
+The server rechecks the reviewed session list, moves each chat with OpenCode
+`session.move` and verifies its destination. Desktop checks activity again,
+then the server rechecks the checkout and sessions before `jj workspace remove`
+and refreshes OpenCode’s inventory. These steps are separate operations. If a
+move fails, inspect the session locations before retrying. Completed moves
+stay in main and the checkout remains. Avoid concurrent writers: other clients
+and processes can still start work between checks.
+
 ## Removal and recovery
 
 Jello removes through `jj workspace remove`, never recursive filesystem deletion,
@@ -153,6 +196,8 @@ JELLO_TEST_OPENCODE=1 bun --conditions=browser test src/features/jj/worktrees/na
 The opt-in native test uses isolated repositories/configuration/data directories,
 the installed OpenCode CLI and no model calls. It verifies Jello loading, native
 create/discovery/refresh/ownership/removal, a real Jello status RPC in the new
-workspace, and the non-colocated project-grouping limitation. Tested with JJ
-0.47.1 and OpenCode 2.2.5; desktop UI interactions and genuinely huge/remote repos
+workspace, JJ Log creation at a non-default revision, cleanup with open, child
+and archived sessions, JJ → Git → JJ on one running server, and the non-colocated
+project-grouping limitation. Tested with JJ 0.47.1 and OpenCode 2.6.7;
+desktop UI interactions and genuinely huge/remote repos
 still need hands-on validation.

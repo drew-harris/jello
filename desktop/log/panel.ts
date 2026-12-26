@@ -1,7 +1,7 @@
 import ui = require("@rune/ui")
 import type { TreeCommit, TreeHistory } from "../../src/features/jj/tree/model"
 import { graphRowID, type GraphRow } from "../../src/features/jj/tree/layout"
-import { button, feedback, hint, scope, type Host } from "../host"
+import { button, feedback, hint, routeServer, scope, type Host, type Location } from "../host"
 import { doublePress, instant, small, snapLayout, tool, toolSize } from "../controls"
 import type { OpenDiff } from "../diff"
 import { cursorIndex, geometry, isRoot, logView, presets, rebaseProblem, relatives, short, subject, target } from "./model"
@@ -13,7 +13,7 @@ import { setupRevset } from "./revset"
 const start = { directory: "", revset: "", recent: [] as string[], selected: "", preview: true, below: false, ratio: .47, limit: 100 }
 type State = typeof start
 type Local = {
-  sessionId: string
+  sessionId?: string
   scope: string
   search: boolean
   filter: Editor
@@ -25,15 +25,52 @@ type Local = {
   graph?: { data: TreeHistory; query: string; view: ReturnType<typeof logView> }
 }
 
-export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit: () => void) {
+export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit: (s: Location) => void) {
   const { ctx } = h
-  const { Sessions, Store, Layout, Toast, System, Dialog, Composer } = ctx.services
+  const { Sessions, Store, Layout, Toast, System, Dialog, Composer, App, Servers, Windows, Commands } = ctx.services
   const store = Store.SessionValue("log", start)
   const preview = previews(h)
   const revsetPicker = setupRevset(h)
   const changed = ctx.CreateSignal()
   const twice = doublePress()
   const focus = () => Layout.Focus("jello-log")
+  let home: Location | undefined
+  let homeState = start
+  function close() {
+    cancelActivation()
+    local?.connection.Disconnect()
+    local = undefined
+    preview.clear()
+    home = undefined
+  }
+  function browse(props: HomeSlotProps = {}) {
+    const route = App.Route()
+    const serverId = routeServer(props.server || route.server || Servers.Current())
+    const directory = props.directory || route.directory || (route.kind === "draft" && Composer.Directory())
+    if (!serverId || !directory || (route.kind !== "draft" && route.kind !== "home"))
+      return Toast.Info("Choose a project directory to view JJ Log.")
+    close()
+    home = { serverId, directory, kind: route.kind }
+    homeState = { ...start, directory }
+    h.invalidate(home, "jj:log:")
+    Dialog.Open("jj-log-home")
+    task.defer(focus)
+  }
+  for (const at of ["home.main", "new-session.composer.after"] as const) {
+    ctx.AddSlot({ id: at === "home.main" ? "home-log" : "draft-log", at, render(_view, props) {
+      return ui.row({ w: "full", justify: "center", gap: 6, py: 4 }, [
+        ui.button({ text: "JJ Log", size: "small", icon: "outline-list-changelog", variant: "ghost",
+          help: "Open JJ Log (⌘⇧J)", onPress: () => browse(props) }),
+        at === "new-session.composer.after" && ui.button({
+          text: "Choose worktree", size: "small", icon: "branch", variant: "ghost",
+          help: "Select an existing worktree for this draft",
+          onPress: () => {
+            if (!Commands.Run("session.location.select")) Toast.Info("Open JJ Log and choose Open workspace draft on a revision.")
+          },
+        }),
+      ])
+    } })
+  }
   let pendingBlur: Connection | undefined
   let activating: string | undefined
   function cancelActivation() {
@@ -43,7 +80,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
   }
   const show = () => {
     const s = Sessions.Routed()
-    if (!s) return
+    if (!s) return browse()
     cancelActivation()
     // Opening directly from the composer leaves Rune's tab strip in quiet
     // mode. Select the tab first, then activate its pane once the log owns
@@ -57,16 +94,17 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
     })
     Layout.OpenPanel("jj-log", { sessionId: s.id, mode: fromComposer ? "select" : "open" })
   }
-  const command = { title: "Open JJ Log", group: "JJ", section: "session", requiresSession: true, run: show } as const
+  const command = { title: "Open JJ Log", group: "JJ", run: show } as const
   ctx.AddCommand({ ...command, id: "jj.log", bind: "mod+shift+j", editable: true, slash: { name: "jjui" } })
   for (const name of ["jj", "tree"])
     ctx.AddCommand({ ...command, id: `jj.log.${name}`, hidden: true, slash: { name } })
-  const get = (s: Session) => {
+  const get = (s: Location) => {
+    if (!s.id) return homeState
     const stored = store.Get(s.id)
     return stored.directory === s.directory ? { ...start, ...stored } : { ...start, directory: s.directory }
   }
   let local: Local | undefined
-  function create(s: Session): Local {
+  function create(s: Location): Local {
     const filter = ctx.CreateEditor()
     const connection = filter.KeyPressed.Connect(key => {
       if (local !== state || !h.current(s)) return
@@ -81,6 +119,12 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
     return state
   }
   const keyFor = (revset: string) => `jj:log:${JSON.stringify(revset)}`
+  ctx.AddDialog({ id: "jj-log-home", title: "JJ Log", size: "x-large", onDismiss: close, render(view) {
+    if (!home || !h.current(home)) return hint("The selected project changed. Reopen JJ Log.")
+    const bounds = Windows.ParentBounds()
+    return renderLog(view, home, Math.max(280, Math.min(1024, (bounds?.width ?? 1024) - 64)),
+      Math.max(220, Math.min(760, (bounds?.height ?? 800) - 80)))
+  } })
   ctx.AddPanel({ id: "jj-log", title: "JJ Log", description: "",
     icon: "outline-list-changelog", wide: true, width: 920, fallback: true,
     mobile: { title: "JJ Log", icon: "outline-list-changelog", order: 50, kind: "menu" },
@@ -94,14 +138,15 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
     },
     onClose(props) {
       if (local?.sessionId !== props.sessionId) return
-      cancelActivation()
-      local.connection.Disconnect()
-      local = undefined
-      preview.clear()
+      close()
     },
     render(view, props) {
       const s = Sessions.Routed()
       if (!s || !props.active || s.id !== props.sessionId) return
+      return renderLog(view, s, props.width, props.height)
+    },
+  })
+  function renderLog(view: View, s: Location, width: number, height: number) {
       if (local?.scope !== scope(s)) {
         local?.connection.Disconnect()
         local = create(s)
@@ -109,7 +154,6 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const tab = local
       const saved = get(s)
       const browsingFiles = tab.file !== undefined
-      const { width, height } = props
       const theme = palette(view.dark)
       const update = (patch: Partial<State> = {}) => {
         if (local !== tab || !h.current(s)) return
@@ -117,7 +161,10 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         // them independently lets old rows and shortcuts overlap the new ones.
         const previewChanged = patch.preview !== undefined && patch.preview !== saved.preview
         if (previewChanged || browsingFiles !== (tab.file !== undefined)) snapLayout(Layout)
-        if (Object.keys(patch).length) store.Set(s.id, { ...get(s), ...patch })
+        if (Object.keys(patch).length) {
+          if (s.id) store.Set(s.id, { ...get(s), ...patch })
+          else homeState = { ...homeState, ...patch }
+        }
         changed.Fire()
       }
       const { revset, limit } = saved
@@ -145,7 +192,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const showPreview = saved.preview && !!active && (!vertical || bodyHeight >= 244)
       const leftWidth = showPreview ? logWidth : width
       const detail = !!active && browsingFiles
-      const canMove = !!active && !active.immutable && !isRoot(active) && !working && !source && !detail
+      const canDescribe = !!active && !active.immutable && !isRoot(active) && !working && !source && !detail
       const needsPatch = active && (showPreview || detail) && (base || (!isRoot(active) && !active.empty))
       if (!needsPatch) preview.stop()
       const patch: Preview = needsPatch ? preview.read(s, active.commitID, base?.commitID) : { key: "", files: [] }
@@ -233,6 +280,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         else if (source) tab.source = undefined
         else if (pin) tab.pin = undefined
         else if (revset) return apply("")
+        else if (!s.id) { close(); return Dialog.Close() }
         update()
         focus()
       }
@@ -246,6 +294,10 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         focus()
       }
       const diff = (row: TreeCommit, path?: string) => {
+        if (!s.id) {
+          update({ selected: graphRowID(row), preview: true })
+          return focus()
+        }
         const from = pin && pin.commitID !== row.commitID ? pin : undefined
         if (!isRoot(row) || from) open(s, target(s.directory, row, from, path))
       }
@@ -277,12 +329,14 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         update({ selected: "", revset: "", limit: start.limit })
       })
       const commandsFor = (row: TreeCommit) => rowCommands(h, s, row, actions, {
+        canonical: data?.canonical,
         pinned: pin?.commitID === row.commitID, compare: !!pin && pin.commitID !== row.commitID, rebasing: !!source,
-        files: () => files(row), diff: () => diff(row, file?.path), pin: () => mark(row), rebase: () => startRebase(row), commit, copy,
+        files: () => files(row), diff: () => diff(row, file?.path), pin: () => mark(row), rebase: () => startRebase(row),
+        commit: () => commit(s), copy,
       })
       const commands = active ? commandsFor(active) : []
       const assistance = () => help(h, s, active, detail ? [
-        { title: "Open in JJ Diff", key: "d / Enter", icon: "split", run: () => diff(active, file?.path) },
+        { title: s.id ? "Open in JJ Diff" : "Show preview", key: "d / Enter", icon: "split", run: () => diff(active, file?.path) },
         { title: "Return to revisions", key: "h / ←", icon: "arrow-left", run: back },
       ] : commands, [
         { title: "Next row", key: "j / ↓", icon: "chevron-down", run: () => move((detail ? fileIndex : index) + 1) },
@@ -348,7 +402,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
           ui.text(repo, { size: 13, weight: "semibold", shrink: true, truncate: true }),
         ]),
         tab.search ? ui.field({ grow: 1, minW: 0, editor: tab.filter, icon: "magnifying-glass", clearable: true,
-          placeholder: "Find in log · description, ID, author, bookmark", keys: ["ArrowDown", "Escape"], onSubmit: focus })
+          placeholder: "Find by description, ID, author, bookmark or workspace", keys: ["ArrowDown", "Escape"], onSubmit: focus })
           : ui.row({ h: 28, grow: 1, minW: 0, align: "center", gap: 7, px: 8, radius: 6, fill: "bg-base",
             border: "border-weak", ...hover, help: "Edit revset (Shift+L)", onPress: editRevset }, [
             width > 380 && ui.text("revset", { size: 11, mono: true, color: theme.accent }),
@@ -360,6 +414,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         tool(vertical ? "layout-bottom" : "layout-right", "Toggle preview (p)", togglePreview, false, saved.preview),
         width >= 730 && tool(vertical ? "layout-right" : "layout-bottom", "Move preview (Shift+P)", position),
         width > 445 && tool("help", "Actions and shortcuts (?)", assistance),
+        !s.id && tool("close", "Close JJ Log", () => { close(); Dialog.Close() }),
       ])
       const mode = () => ui.row({ key: "mode", ...quick, h: 38, w: "full", align: "center", ...headerSpacing, fill: theme.marked }, [
         ui.icon("fork", { size: 14, color: theme.gold }),
@@ -381,6 +436,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
             !!data && ui.button({ ...toolSize, text: "@", label: "Jump to working copy", help: "Jump to working copy (@)",
               variant: "ghost", onPress: jump }),
             active && !source && tool("plus-small", "New change (n)", () => actions.find(a => a.id === "new")!.run(active), !!working),
+            active && !source && !s.id && tool("branch-out", "New workspace draft (w)", () => commands.find(c => c.key === "w")?.run(), !!working),
             active && ui.iconButton({ ...toolSize, key: "log-actions", icon: "outline-dots", label: "Revision actions",
               help: "Revision actions", onPress: () => openMenu(h, s, commands) }),
           ]),
@@ -427,9 +483,10 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         !working && (detail || source || !!pin || tab.search) && cap("Esc", "Back", back),
         !working && !detail && !source && !pin && active && width > 405 && cap("Space", "Compare", () => mark(active)),
         !working && !detail && !source && active && width > 510 && cap("l", "Files", () => files(active)),
-        !working && active && (base || !isRoot(active)) && width > 320 && cap("d", "Diff", () => diff(active, file?.path)),
-        canMove && width > 640 && cap("Enter", "Describe", () => commands.find(c => c.key === "Enter")?.run()),
-        canMove && width > 745 && cap("r", "Rebase", () => startRebase(active)),
+        !working && !!s.id && active && (base || !isRoot(active)) && width > 320 && cap("d", "Diff", () => diff(active, file?.path)),
+        !working && !s.id && !detail && !source && active && cap("w", "New workspace", () => commands.find(c => c.key === "w")?.run()),
+        canDescribe && width > 640 && cap("Enter", "Describe", () => commands.find(c => c.key === "Enter")?.run()),
+        canDescribe && width > 745 && cap("r", "Rebase", () => startRebase(active)),
         source && !detail && !working && !issue && active && width > 470 && cap("Enter", "Review rebase", rebase),
         ui.box({ grow: 1 }),
         width > 575 && active && (!detail || file) && small(detail ? `${fileIndex + 1} / ${patch.files.length}` : `${index + 1} / ${rows.length}`),
@@ -450,7 +507,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
               rowsView,
               previewPane(previewRow, base, displayed, file, theme, vertical && bodyHeight - extent < 320,
                 vertical ? width : width - extent - 6,
-                copy, () => files(previewRow), () => diff(previewRow, file?.path), () => preview.retry(patch.key),
+                copy, () => files(previewRow), s.id ? () => diff(previewRow, file?.path) : undefined, () => preview.retry(patch.key),
                 selected && relatives(rows, selected, true).length ? () => related(true) : undefined),
             ]) : ui.col({ key: "log-preview", w: "full", grow: 1, minH: 0 }, [
               // Match splitPane's first child so hiding the divider and
@@ -461,6 +518,5 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
           footer(),
         ]),
       ])
-    },
-  })
+  }
 }

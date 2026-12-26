@@ -1,5 +1,6 @@
 import { setupCards } from "./cards"
 import { setupSide } from "./side"
+import { setupMove } from "./move"
 import { setupJJ } from "./jj"
 import { setupDiff } from "./diff"
 import plugin = require("@opencode/plugin")
@@ -13,6 +14,7 @@ export = plugin.defineWindow(ctx => {
   const review = setupDiff(host)
   setupJJ(host, review.open)
   setupSide(host)
+  setupMove(host)
   setupCards(host, review)
   ctx.AddTheme(sonokai)
   const labels = {

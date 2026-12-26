@@ -4,7 +4,7 @@ import type { GraphRow } from "../../src/features/jj/tree/layout"
 import { revisionAge } from "../../src/features/jj/diff/time"
 import { button, hint } from "../host"
 import { changeLabel, instant, small, tool, totals } from "../controls"
-import { isRoot, short, subject } from "./model"
+import { isRoot, short, subject, workspaces } from "./model"
 import type { Preview } from "./preview"
 import type { PatchFile } from "../../src/features/jj/diff/patch"
 
@@ -104,6 +104,8 @@ export function revisionRow(row: GraphRow, prev: GraphRow | undefined, lanes: nu
   const id = changeIDLabel(c)
   const color = c.current ? theme.mint : theme.accent
   const labels = c.bookmarkLabels ?? c.bookmarks
+  const copies = workspaces(c)
+  const names = copies.map(w => `${w.label}@`).join("  ")
   const visible = Math.min(lanes, Math.max(1, Math.floor((width * .31 - 38) / step) + 1))
   const gutter = 38 + (visible - 1) * step
   const first = Math.max(0, Math.min(lanes - visible, focusLane - Math.floor(visible / 2)))
@@ -112,7 +114,7 @@ export function revisionRow(row: GraphRow, prev: GraphRow | undefined, lanes: nu
   const status = c.conflict ? "Conflict" : c.divergent ? "Divergent" : undefined
   return ui.frame({ direction: "row", w: "full", h: rowHeight, align: "center", pr: 12, clip: true,
     ...hover,
-    label: [short(c), title, labels.join(", "), c.author].filter(Boolean).join(" · "),
+    label: [short(c), names, title, labels.join(", "), c.author].filter(Boolean).join(" · "),
     onPress: press, onContextMenu: menu }, [
     selection(active, theme, marker, true),
     rails(row, prev, gutter, first, theme, !!marker),
@@ -131,6 +133,10 @@ export function revisionRow(row: GraphRow, prev: GraphRow | undefined, lanes: nu
         !isRoot(c) && small(revisionAge(c.timestamp)),
       ]),
       ui.row({ w: "full", align: "center", gap: 5 }, [
+        !!names && ui.row({ maxW: room * .55, shrink: true, minW: 0,
+          help: copies.map(w => `${w.name}@  ${w.root ?? "Unknown path"}`).join("\n") }, [
+          tag(copies.length > 1 ? `${copies.length} · ${names}` : names, theme.mint, room * .55),
+        ]),
         c.empty && !isRoot(c) && small("(empty)", theme.mint),
         ui.text(title, { size: 13, color: c.description || isRoot(c) ? "text-strong" : "text-weak",
           weight: active ? "medium" : "regular", grow: 1, truncate: true }),
@@ -166,7 +172,7 @@ export function fileRow(file: PatchFile, selected: boolean, width: number, theme
 }
 
 export function previewPane(c: TreeCommit, base: TreeCommit | undefined, data: Preview, file: PatchFile | undefined,
-  theme: Palette, compact: boolean, width: number, copy: (text: string) => void, files: () => void, diff: () => void,
+  theme: Palette, compact: boolean, width: number, copy: (text: string) => void, files: () => void, diff: (() => void) | undefined,
   retry: () => void, parent?: () => void) {
   const { doc } = data
   const counts = file ?? doc?.counts
@@ -187,7 +193,7 @@ export function previewPane(c: TreeCommit, base: TreeCommit | undefined, data: P
         id(base ? c.commitID : c.changeID, theme.accent),
         !base && c.current && tag("@", theme.mint),
         ui.box({ grow: 1 }),
-        tool("square-arrow-top-right", "Open JJ Diff (d)", diff, isRoot(c) && !base),
+        diff && tool("square-arrow-top-right", "Open JJ Diff (d)", diff, isRoot(c) && !base),
       ]),
       !compact && ui.col({ maxH: 62, scrollY: true, w: "full", px: 3 }, [
         ui.text(c.description.trimEnd() || subject(c), { size: 14, weight: "medium", color: "text-strong", selectable: true, wrap: true }),
@@ -199,7 +205,7 @@ export function previewPane(c: TreeCommit, base: TreeCommit | undefined, data: P
     ]),
     data.pending && ui.row({ px: 12, py: 10 }, [hint("Loading patch…")]),
     !!data.error && ui.col({ w: "full", pad: 12, gap: 6 }, [
-      hint(data.error, "status-danger"), ui.row({ gap: 6 }, [button("Retry", retry), button("Open JJ Diff", diff)]),
+      hint(data.error, "status-danger"), ui.row({ gap: 6 }, [button("Retry", retry), diff && button("Open JJ Diff", diff)]),
     ]),
     counts && strip([
       ui.row({ onPress: files, ...hover, help: file ? "Show whole patch (h)" : "Browse changed files (l)",
