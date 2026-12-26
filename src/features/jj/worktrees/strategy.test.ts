@@ -34,14 +34,32 @@ async function fixture(work: (f: { base: string; root: string; jj(args: string[]
 test("JJ worktree options validate budgets and offer an opt-out", () => {
   assert.equal(worktreeOptions(false), undefined)
   assert.equal(defaults.sparsePatterns, "copy")
-  assert.equal(defaults.start, "current")
+  assert.equal(defaults.start, "main")
   for (const value of [null, [], "yes", { writeTimeoutMs: 0 }, { maxOutputBytes: Infinity }, { colocate: "yes" }, { start: "head" }, { unknown: true }]) {
     assert.throws(() => worktreeOptions(value))
   }
   assert.equal(worktreeOptions({ writeTimeoutMs: 900_000 })!.writeTimeoutMs, 900_000)
 })
 
-test("create snapshots current work once, creates a fresh child and lists without snapshotting", { timeout: 30_000 }, async () => fixture(async ({ base, root, jj }) => {
+test("defaults to main unless the caller selects another base", { timeout: 30_000 }, async () => fixture(async ({ base, root, jj }) => {
+  await jj(["bookmark", "set", "main", "-r", "@-"])
+  await writeFile(join(root, "tracked.txt"), "feature\n")
+  await jj(["commit", "-m", "feature"])
+  await jj(["bookmark", "set", "feature", "-r", "@-"])
+  const id = (ref: string, cwd = root) => jj(["log", "--no-graph", "-r", ref, "-T", "commit_id"], cwd)
+  const strategy = createJJWorktreeStrategy(root, defaults)
+  const directory = join(base, "default")
+  await strategy.create({ sourceDirectory: root, directory }, context())
+  assert.equal(await id("@-", directory), await id("main"))
+  const explicit = join(base, "explicit")
+  await strategy.create({ sourceDirectory: root, directory: explicit, branch: "feature" }, context())
+  assert.equal(await id("@-", explicit), await id("feature"))
+  const current = join(base, "current")
+  await createJJWorktreeStrategy(root, worktreeOptions({ start: "current" })!).create({ sourceDirectory: root, directory: current }, context())
+  assert.equal(await id("@-", current), await id("@"))
+}))
+
+test("without main, create snapshots current work once, creates a fresh child and lists without snapshotting", { timeout: 30_000 }, async () => fixture(async ({ base, root, jj }) => {
   const strategy = createJJWorktreeStrategy(root, defaults)
   await writeFile(join(root, "tracked.txt"), "source edits\n")
   const directory = join(base, "task with spaces ☃")

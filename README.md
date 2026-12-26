@@ -398,8 +398,9 @@ normal worktree create/list/refresh/remove flow then manages real **JJ workspace
 instead of Git-only checkouts. Requires JJ **0.47.1+** on the server. Ordinary Git
 projects keep their existing adapter.
 
-New workspaces default to a fresh child of the source's current change, including
-its snapshotted edits, without moving or creating bookmarks. Sparse patterns are
+New workspaces start from the local `main` bookmark by default. Without `main`,
+they inherit the source's current change, including snapshotted edits. Explicit
+branch choices take precedence. Jello leaves bookmarks in place. Sparse patterns are
 copied, and colocation is enabled for native project discovery. The host still
 owns destination naming and `worktree.directory`.
 

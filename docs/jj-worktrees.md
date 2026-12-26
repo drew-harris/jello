@@ -10,8 +10,11 @@ workspace without special GUI routing.
 
 - Registers only where the canonical project directory belongs to a JJ repo.
   Detection uses filesystem metadata, not a working-copy snapshot or Git scan.
-- Uses `jj workspace add --colocate --sparse-patterns=copy -r @`: one source
-  snapshot and a new child change, leaving the source working copy in place.
+- Creates a fresh child of the local `main` bookmark. If absent, uses `@`,
+  including the source's current edits. A conflicted `main` resolving to multiple
+  commits stops creation. Jello does not fetch or move bookmarks.
+- Desktop can still display **from HEAD** on detached checkouts. When Desktop
+  sends no explicit branch, Jello applies this default at creation time.
 - Explicit starting refs must resolve to one commit. They are pinned before
   creation; native `branch` means starting ref, not a new bookmark name. Ref
   resolution is non-snapshotting; literal `@` resolves during workspace creation
@@ -49,7 +52,7 @@ Use Jello's existing plugin entry; do not add a second copy of the plugin. Examp
           "command": "jj",
           "colocate": true,
           "sparsePatterns": "copy",
-          "start": "current",
+          "start": "main",
           "readTimeoutMs": 30000,
           "writeTimeoutMs": 600000,
           "maxOutputBytes": 8388608
@@ -67,7 +70,8 @@ Only the adapter uses this override; other Jello JJ actions still use `jj` on PA
 
 - `sparsePatterns`: `copy`, `full`, or `empty`. `empty` permits a cheap, initially
   unpopulated checkout; expand it deliberately with JJ later.
-- `start`: `current`, or `parents` for JJ's native sibling-change behavior. An
+- `start`: `main` (default), `current` to always start from `@`, or `parents`
+  for JJ's native sibling-change behavior. An
   explicit starting ref overrides this default. Multi-parent sources are left to
   JJ rather than flattened into a single Git-style branch.
 - `colocate`: defaults to `true` for OpenCode project discovery. `false` is an

@@ -2,7 +2,7 @@ export interface JJWorktreeOptions {
   command: string
   colocate: boolean
   sparsePatterns: "copy" | "full" | "empty"
-  start: "current" | "parents"
+  start: "main" | "current" | "parents"
   readTimeoutMs: number
   writeTimeoutMs: number
   maxOutputBytes: number
@@ -17,7 +17,7 @@ export function worktreeOptions(value: unknown): JJWorktreeOptions | undefined {
   }
   const input = (value ?? {}) as Record<string, unknown>
   const defaults: JJWorktreeOptions = {
-    command: "jj", colocate: true, sparsePatterns: "copy", start: "current",
+    command: "jj", colocate: true, sparsePatterns: "copy", start: "main",
     readTimeoutMs: 30_000, writeTimeoutMs: 600_000, maxOutputBytes: 8 * 1024 * 1024,
   }
   for (const key of Object.keys(input)) {
@@ -29,7 +29,7 @@ export function worktreeOptions(value: unknown): JJWorktreeOptions | undefined {
   }
   if (typeof result.colocate !== "boolean") throw new Error("jjWorktrees.colocate must be a boolean.")
   if (!["copy", "full", "empty"].includes(result.sparsePatterns)) throw new Error("Invalid jjWorktrees.sparsePatterns.")
-  if (!["current", "parents"].includes(result.start)) throw new Error("Invalid jjWorktrees.start.")
+  if (!["main", "current", "parents"].includes(result.start)) throw new Error("Invalid jjWorktrees.start.")
   for (const key of ["readTimeoutMs", "writeTimeoutMs", "maxOutputBytes"] as const) {
     if (!Number.isSafeInteger(result[key]) || result[key] <= 0 || result[key] > 2_147_483_647) {
       throw new Error(`jjWorktrees.${key} must be a positive integer no larger than 2147483647.`)

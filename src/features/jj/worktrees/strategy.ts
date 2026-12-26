@@ -117,8 +117,9 @@ export function createJJWorktreeStrategy(
         // A destination basename is not globally unique across the JJ store.
         const name = `jello-${basename(directory).replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 48)}-${randomUUID()}`
         const args = ["workspace", "add", "--name", name, options.colocate ? "--colocate" : "--no-colocate", `--sparse-patterns=${options.sparsePatterns}`]
-        if (input.branch !== undefined || options.start === "current") {
-          const ref = input.branch ?? "@"
+        if (input.branch !== undefined || options.start !== "parents") {
+          const preferMain = input.branch === undefined && options.start === "main"
+          const ref = input.branch ?? (preferMain ? 'bookmarks(exact:"main")' : "@")
           if (!ref.trim() || ref.length > 4096 || /[\0\r\n]/.test(ref)) throw new Error("Expected a single starting JJ revision.")
           // Workspace add requires working-copy updates. Let that command do the
           // single source snapshot; @ must resolve AFTER that snapshot. Other
@@ -127,9 +128,12 @@ export function createJJWorktreeStrategy(
           else {
             const { stdout } = await jj(["log", "--ignore-working-copy", "--no-graph", `--revisions=${ref}`, "--limit", "2", "-T", 'commit_id ++ "\\n"'], source.root, signal)
             const commits = stdout.trim().split("\n").filter(Boolean)
-            if (commits.length !== 1) throw new Error("The starting ref must resolve to exactly one JJ revision.")
-            validateCommitID(commits[0])
-            args.push(`--revision=${commits[0]}`)
+            if (preferMain && commits.length === 0) args.push("--revision=@")
+            else {
+              if (commits.length !== 1) throw new Error("The starting ref must resolve to exactly one JJ revision.")
+              validateCommitID(commits[0])
+              args.push(`--revision=${commits[0]}`)
+            }
           }
         }
         try {
