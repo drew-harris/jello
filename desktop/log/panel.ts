@@ -5,7 +5,7 @@ import { button, feedback, hint, routeServer, scope, type Host, type Location } 
 import { doublePress, instant, small, snapLayout, tool, toolSize } from "../controls"
 import type { OpenDiff } from "../diff"
 import { cursorIndex, geometry, isRoot, logView, presets, rebaseProblem, relatives, short, subject, target } from "./model"
-import { confirmRebase, help, openMenu, rowCommands, type ActionsFor } from "./commands"
+import { confirmRebase, help, setupRevisionMenu, rowCommands, type ActionsFor } from "./commands"
 import { cap, fileRow, headerSpacing, hover, palette, previewPane, quick, revisionRow, rowHeight, strip } from "./view"
 import { previews, type Preview } from "./preview"
 import { setupRevset } from "./revset"
@@ -31,6 +31,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
   const { Sessions, Store, Layout, Toast, System, Dialog, Composer, App, Servers, Windows, Commands } = ctx.services
   const store = Store.SessionValue<State>("log", start)
   const preview = previews(h)
+  const openMenu = setupRevisionMenu(h)
   const revsetPicker = setupRevset(h)
   const changed = ctx.CreateSignal()
   const twice = doublePress()
@@ -472,7 +473,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
             active && !source && tool("plus-small", "New change (n)", () => actions.find(a => a.id === "new")!.run(active), !!working),
             active && !source && !s.id && tool("branch-out", "New workspace draft (w)", () => commands.find(c => c.key === "w")?.run(), !!working),
             active && ui.iconButton({ ...toolSize, key: "log-actions", icon: "outline-dots", label: "Revision actions",
-              help: "Revision actions", onPress: () => openMenu(h, s, commands) }),
+              help: "Revision actions", onPress: () => openMenu(s, commands) }),
           ]),
         (!data || !!history.error) && ui.col({ w: "full", pad: 10, maxH: 160, scrollY: true }, [
           feedback(history, "Reading JJ log…"),
@@ -505,7 +506,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
                 go(row)
                 if (double) diff(c)
               },
-              e => { go(row); return openMenu(h, s, commandsFor(c), e) })
+              e => { go(row); return openMenu(s, commandsFor(c), e) })
           } }),
         !detail && data?.hasMore && button(limit >= 2000 ? "2,000 loaded · narrow the revset" : "Load 100 more", more,
           limit >= 2000 || history.pending),

@@ -1,3 +1,4 @@
+import ui = require("@rune/ui")
 import type { createChangeActions } from "../../src/features/jj/tree/actions"
 import type { TreeCommit } from "../../src/features/jj/tree/model"
 import type { Host, Location } from "../host"
@@ -61,16 +62,66 @@ export function rowCommands(h: Host, session: Location, row: TreeCommit, actions
   return commands
 }
 
-export async function openMenu(h: Host, s: Location, commands: Command[], event?: UiEvent) {
-  const picked = await h.ctx.services.Menu.OpenAsync({
-    ...(event ? { x: event.x, y: event.y } : { anchorKey: "log-actions" }),
-    label: "Revision actions", items: commands.map((c, i) => ({
-      id: String(i), title: c.title, icon: c.icon, enabled: !c.disabled, keys: c.key, danger: c.danger,
-    })),
-  })
-  if (picked == null || !logActive(h, s)) return
-  const c = commands[Number(picked)]
-  if (c && !c.disabled) await c.run()
+// Menu.OpenAsync renders keycaps only. Give the popup its own focused key
+// handler so clicks and shortcuts both target the row that opened it.
+export function setupRevisionMenu(h: Host) {
+  const { Popover, Layout, Windows } = h.ctx.services
+  const id = "log-revision-actions"
+  const changed = h.ctx.CreateSignal()
+  let menu: { session: Location; commands: Command[]; cursor: number } | undefined
+  h.ctx.AddPopover({ id, width: 270, render() {
+    const version = changed.Version()
+    const current = menu
+    if (!current || !logActive(h, current.session)) return
+    const { commands, cursor } = current
+    const choose = (command?: Command) => {
+      if (current !== menu || !Popover.IsOpen(id) || command?.disabled) return
+      menu = undefined
+      Popover.Close()
+      if (command && logActive(h, current.session)) return command.run()
+    }
+    const navigate = ["ArrowDown", "ArrowUp", "Home", "End"]
+    const keys = [...navigate, "Escape", "Enter", ...commands.flatMap(c => c.key ? [c.key] : [])]
+    const height = Math.min(commands.length * 28, Math.max(84, (Windows.ParentBounds()?.height ?? 720) - 48))
+    return ui.frame({ key: id, label: "Revision actions", focusable: true, w: 270, pad: 4,
+      fill: "surface-1", radius: 7, border: "border-weak", shadow: "floating", keys: [...new Set(keys)],
+      onKey: ({ keyName: key }) => {
+        if (!key || menu !== current) return
+        if (key === "Escape") return choose()
+        if (navigate.includes(key)) {
+          const enabled = commands.filter(c => !c.disabled)
+          const i = enabled.indexOf(commands[current.cursor])
+          let next = key === "Home" ? enabled[0] : enabled.at(-1)
+          if (key === "ArrowDown") next = enabled[i + 1] ?? enabled[0]
+          if (key === "ArrowUp" && i > 0) next = enabled[i - 1]
+          if (!next) return
+          current.cursor = commands.indexOf(next)
+          changed.Fire()
+          return
+        }
+        // Enter describes until the user explicitly navigates the menu.
+        const command = key === "Enter" && current.cursor >= 0 ? commands[current.cursor] : commands.find(c => c.key === key)
+        if (command) return choose(command)
+      } }, [
+      ui.virtualList({ count: commands.length, w: "full", h: height, estimatedRowHeight: 28,
+        version: String(version), scrollToIndex: Math.max(0, cursor), renderRow: i => {
+          const c = commands[i]
+          const color = c.danger ? "status-danger" : "text-chrome"
+          return ui.row({ h: 28, w: "full", px: 8, gap: 8, radius: 4, align: "center", role: "button",
+            label: c.title, help: c.disabled, disabled: !!c.disabled, opacity: c.disabled ? .45 : 1,
+            hover: "surface-hover", fill: cursor === i ? "surface-hover" : undefined, onPress: () => choose(c) }, [
+            ui.icon(c.icon, { size: 16, color }), ui.text(c.title, { color, size: 13, grow: 1, truncate: true }),
+            c.key && ui.keybind({ keys: c.key }),
+          ])
+        } }),
+    ])
+  } })
+  return (session: Location, commands: Command[], event?: UiEvent) => {
+    menu = { session, commands, cursor: -1 }
+    changed.Fire()
+    Popover.Open({ id, triggerKey: "jello-log", ...(event ? { x: event.x, y: event.y } : { anchorKey: "log-actions" }) })
+    task.defer(() => { if (Popover.IsOpen(id)) Layout.Focus(id) })
+  }
 }
 
 export async function help(h: Host, s: Location, active: TreeCommit | undefined, commands: Command[], navigation: Command[]) {

@@ -41,6 +41,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const successes: string[] = []
     let composerText = ""
     let menuItems: Options[] = []
+    const popovers = new Map<string, Options>()
+    let popover = ""
     let menuChoice = "Cleanup Workspace… · two"
     const hostCommands: string[] = []
     let cleanupBody = ""
@@ -67,7 +69,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       controls.push(props)
       return children
     }
-    const ui = { row: node, frame: node, col: node, box: node, field: node, segmented: node,
+    const ui = { row: node, frame: node, col: node, box: node, field: node, segmented: node, keybind: node,
       dragItem: node, dropZone: node,
       button: (props: Options) => {
         if (props.icon) assert.ok(props.text, "use a centered iconButton for icon-only actions")
@@ -140,10 +142,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
         App: { VisibilityChanged: signal, Route: () => location },
         Commands: { Run(id: string) { hostCommands.push(id); return true } },
         Sessions: { Routed: () => location.kind === "session" ? routed : null, Get: () => routed, SetOwner() {} },
-        Menu: { async OpenAsync({ items }: Options) {
-          menuItems = items
-          return items.find((item: Options) => item.title === menuChoice)?.id
-        } },
+        Popover: { Open({ id }: Options) { popover = id }, IsOpen: (id: string) => id === popover,
+          Close() { popover = "" } },
         Theme: { IsDark: () => true, Current: () => ({ id: "oc-2" }), Resolve: () => "#3b5cf6ff", Font: () => "OpenMono" },
         Windows: { ParentBounds: () => ({ scale: 2 }) },
         Dialog: { Open: (id: string) => { dialog = id }, IsOpen: (id: string) => id === dialog,
@@ -303,7 +303,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
           SetText(text: string) { value = text }, Focus() { focused = "editor" }, SelectAll() {} }
       },
       AddPanel: (spec: Options) => panels.set(spec.id, spec), AddDialog: (spec: Options) => dialogs.set(spec.id, spec),
-      AddPopover() {}, AddSettingsPage() {}, AddComposerPill() {}, AddCodeBlock(spec: Options) { cards = spec }, AddTheme() {},
+      AddPopover(spec: Options) { popovers.set(spec.id, spec) }, AddSettingsPage() {}, AddComposerPill() {}, AddCodeBlock(spec: Options) { cards = spec }, AddTheme() {},
     })
     assert.match(render(), /Loading jj status/)
     render()
@@ -770,6 +770,37 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.deepEqual(selection(), ["highlight", "selection", "selection", "selection"])
     assert.equal(controls.find(c => c.key === "highlight")!.enter, "fade spring:0.15")
     assert.equal(controls.filter(c => c.onContextMenu && c.help).length, 0)
+    const revisionMenu = () => {
+      assert.equal(popover, "log-revision-actions")
+      const start = controls.length
+      popovers.get(popover)!.render(view)
+      const nodes = controls.splice(start)
+      menuItems = nodes.filter(c => c.role === "button")
+      return nodes.find(c => c.key === popover)!
+    }
+    buttons.find(c => c.label === "Revision actions")!.onPress()
+    await drain()
+    assert.equal(focused, popover)
+    const actions = revisionMenu()
+    for (const k of ["d", "l", "y", "shift+y", "Space", "w", "r", "c", "n", "e", "Enter", "shift+b", "shift+s", "shift+g", "a"])
+      assert.ok(actions.keys.includes(k), k)
+    await actions.onKey({ keyName: "y" })
+    assert.equal(copied.pop(), logRows[0].changeID)
+    assert.equal(popover, "")
+    await controls.filter(c => c.onContextMenu)[1].onContextMenu({ x: 1, y: 2 })
+    await revisionMenu().onKey({ keyName: "shift+y" })
+    assert.equal(copied.pop(), logRows[1].commitID)
+    await controls.filter(c => c.onContextMenu)[2].onContextMenu({ x: 1, y: 2 })
+    const immutable = revisionMenu()
+    assert.ok(menuItems.find(c => c.label === "Edit")!.disabled)
+    await immutable.onKey({ keyName: "e" })
+    assert.equal(popover, "log-revision-actions")
+    for (const keyName of ["Home", "ArrowDown", "ArrowDown", "Enter"]) await revisionMenu().onKey({ keyName })
+    assert.equal(copied.pop(), logRows[2].changeID)
+    await controls.filter(c => c.onContextMenu)[0].onContextMenu({ x: 1, y: 2 })
+    await revisionMenu().onKey({ keyName: "Escape" })
+    assert.equal(popover, "")
+    log()
     await key("j")
     assert.deepEqual(selection(), ["selection", "highlight", "selection", "selection"], "keep the selection slot on each row")
     await key("j")
@@ -986,19 +1017,26 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.match(home(), /2 files/)
     assert.equal(logCalls.at(-1)?.commitID, logRows[1].commitID)
     assert.equal(draftTabs.length, 0)
+    const pickFromMenu = async () => {
+      const frame = revisionMenu()
+      const item = menuItems.find(c => c.label === menuChoice)
+      if (item && !item.disabled) await item.onPress()
+      else await frame.onKey({ keyName: "Escape" })
+    }
     const chooseWorkspaceAction = async () => {
       home()
       await controls.filter(c => c.onContextMenu)[1].onContextMenu({ x: 1, y: 2 })
+      await pickFromMenu()
       await drain()
     }
     confirm = false
     await chooseWorkspaceAction()
-    assert.equal(menuItems.filter(c => c.title.startsWith("Open workspace draft")).length, 2)
-    assert.equal(menuItems.filter(c => c.title.startsWith("Cleanup Workspace")).length, 2)
-    assert.ok(menuItems.some(c => c.title === "Describe" && c.keys === "Enter" && c.enabled))
+    assert.equal(menuItems.filter(c => c.label.startsWith("Open workspace draft")).length, 2)
+    assert.equal(menuItems.filter(c => c.label.startsWith("Cleanup Workspace")).length, 2)
+    assert.ok(menuItems.some(c => c.label === "Describe" && !c.disabled))
     for (const title of ["New change", "Edit", "Set bookmark", "Rebase onto…", "Git push", "Abandon"])
-      assert.ok(menuItems.some(c => c.title === title && c.enabled), title)
-    assert.ok(!menuItems.some(c => c.title === "Diff against default branch" || c.title === "Commit working copy"))
+      assert.ok(menuItems.some(c => c.label === title && !c.disabled), title)
+    assert.ok(!menuItems.some(c => c.label === "Diff against default branch" || c.label === "Commit working copy"))
     assert.match(cleanupBody, /ignored files.*Old \(archived\)/s)
     assert.deepEqual(workspaceCalls.map(c => c.method), ["workspaceInspect"])
     assert.equal(workspaceCalls[0].root, "/two")
@@ -1214,15 +1252,17 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       log()
       assert.equal(controls.find(c => c.key?.startsWith("log-rows:"))!.scrollToIndex, 1)
       await controls.find(c => c.onContextMenu)!.onContextMenu({ x: 1, y: 2 })
-      assert.ok(!menuItems.some(c => c.title === "Cleanup Workspace… · default"))
+      await pickFromMenu()
+      assert.ok(!menuItems.some(c => c.label === "Cleanup Workspace… · default"))
       log()
       await controls.filter(c => c.onContextMenu)[1].onContextMenu({ x: 1, y: 2 })
+      await pickFromMenu()
       if (selfCleanup === "busy") {
-        assert.equal(menuItems.find(c => c.title === menuChoice)?.enabled, false)
+        assert.equal(menuItems.find(c => c.label === menuChoice)?.disabled, true)
         assert.equal(workspaceCalls.length, before)
         continue
       }
-      assert.ok(menuItems.some(c => c.title === menuChoice && c.enabled))
+      assert.ok(menuItems.some(c => c.label === menuChoice && !c.disabled))
       if (selfCleanup === "missing") {
         assert.deepEqual(workspaceCalls.slice(before).map(c => c.method), ["workspaceInspect"])
         assert.match(errors.pop()!, /verify this session/)
