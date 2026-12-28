@@ -24,6 +24,10 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const tasks: (() => Promise<void>)[] = []
     let frame = () => 1 / 60
     const signal = { Version: () => 0, Connect: () => ({ Disconnect() {} }), Fire() {} }
+    const events = new Map<string, (event: any) => void>()
+    const listen = (name: string) => ({ Connect(fn: (event: any) => void) { events.set(name, fn) } })
+    let ghost = "", prediction = "run the tests", generations = 0
+    let attached = false
     const delayed = new Map<() => Promise<void>, number>()
     const s = { id: "ses_parent", serverId: "remote", directory: "/work", projectId: "p", busy: false, parentId: "" }
     let routed = s
@@ -146,6 +150,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
         App: { Platform: "macos", VisibilityChanged: signal, Route: () => location },
         Commands: { Run(id: string) { hostCommands.push(id); return true } },
         Sessions: { Routed: () => location.kind === "session" ? routed : null,
+          Changed: listen("changed"), RoutedChanged: listen("route"),
           List: () => [routed, sessionRow], Get: (id: string) => id === sessionRow.id ? sessionRow : routed, SetOwner() {} },
         Popover: { Open({ id }: Options) { popover = id }, IsOpen: (id: string) => id === popover,
           Close() { popover = "" } },
@@ -157,8 +162,12 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
         Workspace: { Relative: (file: string) => file.replace(/^\/work\//, ""),
           OpenFile: (sessionId: string, file: string) => openedFiles.push([sessionId, file]) },
         Composer: { Text: () => composerText, SetText: (text: string) => { composerText = text },
-          IsEmpty: () => !composerText, Directory: () => location.directory,
-          Focused: () => focused === "prompt", FocusChanged: { Once(callback: (focused: boolean) => void) {
+          IsEmpty: () => !composerText && !attached, Directory: () => location.directory,
+          Picker: () => null, Composing: () => false, Focus() { focused = "prompt" },
+          TextChanged: listen("text"), PickerChanged: signal, Submitted: listen("submitted"),
+          SetGhostText(text: string) { ghost = text }, ClearGhostText() { ghost = "" },
+          InsertText(text: string) { composerText += text },
+          Focused: () => focused === "prompt", FocusChanged: { ...signal, Once(callback: (focused: boolean) => void) {
           composerBlur = callback
           return { Disconnect() { composerBlur = undefined } }
         } } },
@@ -170,7 +179,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
           PanelState: (id: string) => tab === id ? "visible" : "listed", RegionFocused: () => false,
           PanelSidebar: () => ({ side: "end" }), MovePanelSidebar(side: string) { assert.equal(side, "end"); placements++ } },
         Server: {
-          Connected: signal, OnEvent: () => signal,
+          Connected: signal, OnEvent: listen,
           async RpcAsync(id: string, method: string, input: Record<string, string>, options: { server: string; directory: string }) {
             const expected = method === "workspaceResolve" ? "/two" : selfCleanup && method.startsWith("log") ? routed.directory : "/work"
             assert.equal(options.directory, expected)
@@ -251,6 +260,13 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
           },
           async RequestAsync(method: string, path: string, body: { text?: string }, options: { server: string; directory: string }) {
             assert.equal(options.server, "remote")
+            if (path === "/api/session/ses_parent/generate") {
+              assert.equal(method, "POST")
+              assert.equal(options.directory, "/work")
+              generations++
+              if (pause) await pause
+              return { ok: true, json: { data: { text: prediction } } }
+            }
             if (dialog === "replay") {
               if (path === "/api/experimental/generate/text") {
                 assert.equal(method, "POST")
@@ -352,6 +368,64 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       AddPanel: (spec: Options) => panels.set(spec.id, spec), AddDialog: (spec: Options) => dialogs.set(spec.id, spec),
       AddPopover(spec: Options) { popovers.set(spec.id, spec) }, AddSettingsPage() {}, AddComposerPill() {}, AddCodeBlock(spec: Options) { cards = spec }, AddTheme() {},
     })
+    const finish = (outcome = "succeeded") => {
+      const data = { sessionID: s.id, inboxID: "in", item: { type: "user", payload: { text: "fix this" } } }
+      for (const type of ["session.inbox.enqueued", "session.execution.started", "session.inbox.delivered", `session.execution.${outcome}`]) {
+        events.get(type.startsWith("session.execution.") ? "session.execution." : type)!({ type, serverId: s.serverId, data })
+      }
+    }
+    const predict = async () => {
+      finish()
+      const run = delayed.keys().next().value!
+      delayed.delete(run)
+      await run()
+    }
+    const accept = commands.get("suggestion.accept")!
+    finish("interrupted")
+    assert.equal(delayed.size, 0)
+    await predict()
+    assert.equal(ghost, prediction)
+    assert.equal(accept.run(), false)
+    focused = "prompt"
+    attached = true
+    assert.equal(accept.run(), false)
+    attached = false
+    composerText = "draft"
+    assert.equal(accept.run(), false)
+    events.get("text")!(composerText)
+    assert.equal(ghost, "")
+    composerText = ""
+    events.get("text")!("")
+    assert.equal(accept.run(), true)
+    assert.equal(composerText, prediction)
+    assert.equal(ghost, "")
+    await predict()
+    assert.equal(generations, 1)
+    composerText = ""
+    await predict()
+    s.serverId = "other"
+    events.get("route")!(s)
+    assert.equal(ghost, "")
+    assert.equal(accept.run(), false)
+    s.serverId = "remote"
+    events.get("route")!(s)
+    assert.equal(ghost, prediction)
+    assert.equal(commands.get("suggestion.dismiss")!.run(), true)
+    events.get("route")!(s)
+    assert.equal(ghost, "")
+    let releasePrediction!: () => void
+    pause = new Promise<void>(resolve => { releasePrediction = resolve })
+    const stalePrediction = predict()
+    events.get("submitted")!({})
+    releasePrediction()
+    await stalePrediction
+    pause = undefined
+    assert.equal(ghost, "")
+    for (prediction of ["NONE", "...", "fix this", "line one\nline two"]) {
+      await predict()
+      assert.equal(ghost, "")
+    }
+    focused = ""
     assert.match(render(), /Loading jj status/)
     render()
     assert.equal(tasks.length, 1)

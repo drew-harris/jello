@@ -149,12 +149,18 @@ for workspace configuration. The existing `jjDiffBase`, `jjStackPrefix`,
 | Side chat | **+ Side chat**, **⌘⌥N**, `/side`, or `/side question`. Only the child receives the question. Both sessions share files. |
 | Sessions | `/sessions` shows the project tree, recovery controls and Relay inbox. Relay saves completed work for the parent; **Attach Relay** adds it to the parent's draft for review. |
 | Session Replay | `/replay` opens the first recorded edit. **j/k** or arrows step through edits, **h/l** jump between hunks and **Esc** closes. |
+| Prompt suggestions | Press **Tab** or click **⇥ Tab** to insert a suggested follow-up for editing. **Esc** dismisses it. |
 | Move session to local repository | In the command palette, run **Move session to local repository** to move the idle session to the project’s main checkout on the same server. The worktree and its files stay in place. |
 | Preferences | **Settings → Jello** controls JJ status, review layout, wrapping and side-chat visibility. Choose **Sonokai** under Appearance. |
 
 Use Ctrl in place of ⌘ on Windows and Linux. **Hide side chats** uses
 `Sessions.SetOwner` for the host's session and tab lists once a project is
 visited. The native API doesn't promise to filter Inbox or search results.
+
+**Settings → Jello → Suggest the next prompt** is on by default. After a
+successful turn in the active session with an empty composer, Jello asks the
+session model for a short follow-up. This extra request counts toward session
+usage and cost. It adds nothing to chat history and never sends the suggestion.
 
 Replay shows each file edit in order in a full-screen dialog. Click a group
 of consecutive commands to expand or collapse it. Failed commands are marked

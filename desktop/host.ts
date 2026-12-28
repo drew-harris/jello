@@ -42,7 +42,7 @@ export function createHost(ctx: WindowContext) {
   const { Server, App, Sessions, Toast, Store, Tabs } = ctx.services
   const prefs = Store.Value("preferences", {
     status: true, create: true, back: true, children: true, relay: true, hide: true,
-    split: false, files: true, multi: false, wrap: true,
+    split: false, files: true, multi: false, wrap: true, suggestions: true,
   })
   const entries = new Map<string, Entry<unknown>>()
   // Tab titles can depend on a loaded revision without polling hidden tabs.

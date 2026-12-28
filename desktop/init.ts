@@ -1,6 +1,7 @@
 import { setupCards } from "./cards"
 import { setupSide } from "./side"
 import { setupReplay } from "./replay"
+import { setupSuggestions } from "./suggestions"
 import { setupMove } from "./move"
 import { setupJJ } from "./jj"
 import { setupDiff } from "./diff"
@@ -16,10 +17,12 @@ export = plugin.defineWindow(ctx => {
   setupJJ(host, review.open)
   setupSide(host)
   setupReplay(host)
+  setupSuggestions(host)
   setupMove(host)
   setupCards(host, review)
   ctx.AddTheme(sonokai)
   const labels = {
+    suggestions: "Suggest the next prompt",
     status: "Show JJ status bar", split: "Split diffs", files: "Show diff file tree", multi: "Multi-file diffs", wrap: "Wrap source previews",
     create: "New side chat", back: "Back to parent", children: "Direct children", relay: "Relay and inbox",
     hide: "Hide side chats in the native session list",
@@ -28,12 +31,17 @@ export = plugin.defineWindow(ctx => {
     id: "settings", title: "Jello", icon: "extensions",
     entries: Object.entries(labels).map(([id, title]) => ({ id, title })),
     render: view => view.Memo("settings", prefs.Version(), () => {
-      const setting = (id: keyof typeof labels) => ui.settingsRow({ id, title: labels[id] }, ui.switch({
-        checked: !!prefs.Get()[id],
-        onChange: () => prefs.Set({ ...prefs.Get(), [id]: !prefs.Get()[id] }),
-      }))
+      const setting = (id: keyof typeof labels) => {
+        const checked = prefs.Get()[id] ?? (id === "suggestions")
+        return ui.settingsRow({ id, title: labels[id] }, ui.switch({
+          checked, onChange: () => prefs.Set({ ...prefs.Get(), [id]: !checked }),
+        }))
+      }
       return ui.col({ w: "full", gap: 8, pad: 14 }, [
-        ui.text("JJ review", { weight: "semibold" }),
+        ui.text("Composer", { weight: "semibold" }),
+        setting("suggestions"),
+        ui.text("Uses an extra model request after a reply. Tab inserts the suggestion; Esc dismisses it.", { size: 12, color: "text-weak", wrap: true }),
+        ui.text("JJ review", { weight: "semibold", mt: 14 }),
         setting("status"), setting("split"), setting("files"), setting("multi"), setting("wrap"),
         ui.text("Side chat pills", { weight: "semibold", mt: 14 }),
         setting("create"), setting("back"), setting("children"), setting("relay"),
