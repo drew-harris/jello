@@ -33,6 +33,10 @@ export async function setupJJ(ctx: Plugin.Context) {
     return next.finally(() => { if (writes.get(directory) === next) writes.delete(directory) })
   }
   await ctx.rpc.register(Status, {
+    workspaceResolve(input, { signal }) {
+      const { directory, projectID } = input as { directory: string; projectID: string }
+      return workspaces.resolveTarget(directory, projectID, signal)
+    },
     workspaceCreate(input, { signal }) {
       const { directory, commitID } = input as { directory: string; commitID: string }
       return workspaces.create(directory, commitID, signal)

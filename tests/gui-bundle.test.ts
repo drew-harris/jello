@@ -31,6 +31,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     let duringRemoval: (() => void) | undefined
     let coldMain = false
     type Options = Record<string, any>
+    const sessionRow = { ...s, id: "ses_old", directory: "/two" }
+    let cleanupMenu!: Options
     const openedFiles: string[][] = []
     const view = { reducedMotion: false, Memo: (_key: string, _version: string, f: () => unknown) => f() }
     const panels = new Map<string, Options>()
@@ -142,7 +144,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
         Store: { Value: store, SessionValue: store },
         App: { VisibilityChanged: signal, Route: () => location },
         Commands: { Run(id: string) { hostCommands.push(id); return true } },
-        Sessions: { Routed: () => location.kind === "session" ? routed : null, Get: () => routed, SetOwner() {} },
+        Sessions: { Routed: () => location.kind === "session" ? routed : null,
+          List: () => [routed, sessionRow], Get: (id: string) => id === sessionRow.id ? sessionRow : routed, SetOwner() {} },
         Popover: { Open({ id }: Options) { popover = id }, IsOpen: (id: string) => id === popover,
           Close() { popover = "" } },
         Theme: { IsDark: () => true, Current: () => ({ id: "oc-2" }), Resolve: () => "#3b5cf6ff", Font: () => "OpenMono" },
@@ -168,7 +171,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
         Server: {
           Connected: signal, OnEvent: () => signal,
           async RpcAsync(id: string, method: string, input: Record<string, string>, options: { server: string; directory: string }) {
-            const expected = selfCleanup && method.startsWith("log") ? routed.directory : "/work"
+            const expected = method === "workspaceResolve" ? "/two" : selfCleanup && method.startsWith("log") ? routed.directory : "/work"
             assert.equal(options.directory, expected)
             if (method === "link") {
               assert.equal(input.child, child.id)
@@ -203,6 +206,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
               if (selfCleanup && method === "workspaceMove" && selfCleanup !== "delayed")
                 routed = selfCleanup === "switched" ? { ...s, id: "ses_unrelated" } : s
               const output = {
+                workspaceResolve: { name: "two", main: "/work", commitID: logRows[1].commitID },
                 workspaceCreate: { directory: "/new" },
                 workspaceOpen: { directory: input.root },
                 workspaceInspect: { token: "before", main: "/work", chats: selfCleanup && selfCleanup !== "missing"
@@ -287,6 +291,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
           })
         } },
       },
+      AddMenuItem(spec: Options) { if (spec.menu === "session.row") cleanupMenu = spec },
       AddCommand(spec: { id: string; run: typeof fork }) {
         commands.set(spec.id, spec)
         if (spec.id === "side.new") fork = spec.run
@@ -1309,6 +1314,28 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       assert.equal(copied.at(-1), logRows[selfCleanup === "removed" ? 0 : 1].commitID)
       assert.deepEqual(errors, [])
     }
+    duringRemoval = undefined
+    selfCleanup = ""
+    const beforeRow = workspaceCalls.length
+    assert.equal(cleanupMenu.title, "Cleanup Workspace…")
+    assert.equal(cleanupMenu.when(sessionRow.id), true)
+    assert.equal(cleanupMenu.when("missing"), false)
+    sessionRow.busy = true
+    assert.equal(cleanupMenu.enabled(sessionRow.id), false)
+    await cleanupMenu.run(sessionRow.id)
+    assert.equal(workspaceCalls.length, beforeRow)
+    sessionRow.busy = false
+    confirm = false
+    await cleanupMenu.run(sessionRow.id)
+    assert.deepEqual(workspaceCalls.slice(beforeRow).map(c => c.method), ["workspaceResolve", "workspaceInspect"])
+    assert.match(cleanupBody, /^\/two\nRevision bbbbbbbbbbbb/)
+    confirm = true
+    await cleanupMenu.run(sessionRow.id)
+    assert.deepEqual(workspaceCalls.slice(-4).map(c => [c.method, c.directory]), [
+      ["workspaceResolve", "/two"], ["workspaceInspect", "/work"], ["workspaceMove", "/work"], ["workspaceRemove", "/work"],
+    ])
+    assert.equal(routed, s)
+    assert.deepEqual(errors, [])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

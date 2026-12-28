@@ -301,14 +301,14 @@ test("unidentified global projects cannot create under an unstable project ident
   await assert.rejects(access(join(base, "no-project")))
 }))
 
-function service(main: string, directory: string) {
+function service(main: string, directory: string, location = main) {
   const session = (id: string, archived = 0) => ({ id, title: id, location: { directory }, time: { busy: 0, idle: 0, archived: archived || undefined } })
   const chats = [session("a"), session("b", 1)]
   const moves: string[] = []
   const find = (id: string) => chats.find(c => c.id === id)!
   const state = { fail: "", skip: "", refreshed: false }
   const actions = workspaceActions({
-    options: {}, location: { directory: main, project: { canonical: main, id: "test" } },
+    options: {}, location: { directory: location, project: { canonical: main, id: "test" } },
     worktree: { refresh: async () => { state.refreshed = true } },
     session: {
       list: async ({ cursor, directory }: { cursor?: string; directory?: string }) => directory
@@ -334,6 +334,10 @@ test("cleanup checks identity, pending edits, staged files, busy and nested chat
     const { signal } = context()
     const head = () => jj(["log", "-r", "@", "--no-graph", "-T", "commit_id"], path)
     const target = { root: path, name: "other", commitID: await head() }
+    const linked = service(root, path, path).actions
+    assert.deepEqual(await linked.resolveTarget(path, "test", signal), { main: root, name: "other", commitID: target.commitID })
+    await assert.rejects(linked.resolveTarget(path, "different", signal), /linked JJ workspace/)
+    await assert.rejects(actions.resolveTarget(root, "test", signal), /linked JJ workspace/)
     const inspect = () => actions.inspect(root, target, signal)
     await assert.rejects(actions.inspect(root, { ...target, root }, signal), /current/)
     await assert.rejects(actions.inspect(root, { ...target, name: "default" }, signal), /changed/)

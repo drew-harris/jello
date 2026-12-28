@@ -130,6 +130,17 @@ export function workspaceActions(ctx: Plugin.Context) {
     })
   }
   return {
+    // Session rows have no revision. Read registration without snapshotting
+    // the checkout; inspection on main will independently verify all fields.
+    async resolveTarget(directory: string, projectID: string, signal: AbortSignal) {
+      const { repo, tools, projectID: actual } = await source(directory, signal)
+      if (actual !== projectID || repo.main || repo.root !== directory || repo.canonical === directory)
+        throw new Error("Cleanup requires a session at the root of a linked JJ workspace.")
+      const matches = (await tools.workspaces(repo.canonical, signal)).filter(w => w.root === directory)
+      if (matches.length !== 1) throw new Error("Could not verify the session’s JJ workspace registration.")
+      const { name, commitID } = matches[0]
+      return { main: repo.canonical, name, commitID }
+    },
     async open(directory: string, target: Target, signal: AbortSignal) {
       validateCommitID(target.commitID)
       const { repo, tools } = await source(directory, signal)

@@ -157,8 +157,9 @@ export function createHost(ctx: WindowContext) {
   // finishes. Keep the same session busy across both directories.
   const operationKey = (s: Location) => s.id ? JSON.stringify([s.serverId, s.id]) : scope(s)
   function working(s: Location) { busy.Version(); return pending.get(operationKey(s)) }
-  async function act(s: Location, title: string, action: () => Promise<void>, prefix: string | false = "jj") {
-    if (!current(s) || working(s)) return false
+  async function act(s: Location, title: string, action: () => Promise<void>, prefix: string | false = "jj",
+    matches: (s: Location) => boolean = current) {
+    if (!matches(s) || working(s)) return false
     const key = operationKey(s)
     pending.set(key, title)
     busy.Fire()

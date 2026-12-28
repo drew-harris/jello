@@ -65,6 +65,12 @@ const cleanupStep = { type: "object", properties: { directory, token }, required
 export const Status = Rpc.define({
   id: "jello.jj.status",
   methods: {
+    workspaceResolve: {
+      input: { type: "object", properties: { directory, projectID: { type: "string" } },
+        required: ["directory", "projectID"], additionalProperties: false },
+      output: { type: "object", properties: { main: directory, name: { type: "string" }, commitID },
+        required: ["main", "name", "commitID"], additionalProperties: false },
+    },
     workspaceCreate: {
       input: { type: "object", properties: { directory, commitID }, required: ["directory", "commitID"], additionalProperties: false },
       output: { type: "object", properties: { directory }, required: ["directory"], additionalProperties: false },

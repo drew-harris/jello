@@ -90,10 +90,65 @@ async function idle(h: Host, s: Location, root: string, review: Review) {
 
 export const cleaning = "Cleaning up JJ workspace…"
 
+type Registration = { main: string; name: string; commitID: string }
+
+// A background workspace or main checkout may still be activating its
+// plugins. Retry only unavailable reads, never session moves or removals.
+async function readWorkspace<T>(read: () => Promise<T>, current: () => boolean) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await read() } catch (e) {
+      if ((e as { type?: string })?.type !== "rpc.unavailable" || attempt >= 4) throw e
+      await task.wait(.2 * 2 ** attempt)
+      if (!current()) return
+    }
+  }
+}
+
+export function setupSessionCleanup(h: Host, restore: (source: Session, main: Session, commitID: string) => void) {
+  const { Sessions } = h.ctx.services
+  // The menu supplies only an ID. Never guess between connected servers.
+  const row = (id: string) => {
+    const rows = Sessions.List({ server: "*" }).filter(s => s.id === id)
+    const s = rows.length === 1 ? rows[0] : undefined
+    return s && !s.parentId && s.projectId && s.projectId !== "global" ? s : undefined
+  }
+  h.ctx.AddMenuItem({
+    menu: "session.row", id: "jj.cleanup-workspace", title: "Cleanup Workspace…", icon: "close",
+    when: id => !!row(id),
+    enabled: id => {
+      const s = row(id)
+      return !!s && !s.busy && !h.working(s)
+    },
+    async run(id) {
+      const s = row(id)
+      if (!s || s.busy) return
+      // Right-clicking a background session must not focus it or act on
+      // the routed tab. Recheck this row through confirmation and the move.
+      const matches = (expected: Location) => {
+        const session = Sessions.Get(id, s.serverId)
+        return !!session && session.id === id && session.serverId === s.serverId && !session.busy &&
+          session.projectId === s.projectId && session.directory === expected.directory
+      }
+      let target: Registration | undefined
+      if (!await h.act(s, "Finding JJ workspace…", async () => {
+        target = await readWorkspace(() => h.jj<Registration>(s, "workspaceResolve", { projectID: s.projectId }), () => matches(s))
+      }, false, matches) || !target || !matches(s)) return
+      const { name, commitID, main } = target
+      await cleanup(h, s, s.directory, name, commitID, main, moved => {
+        if (moved) restore(s, moved, commitID)
+        const active = Sessions.Routed()
+        if (active && active.serverId === s.serverId && active.projectId === s.projectId)
+          h.invalidate(active, "jj:log:")
+      }, matches)
+    },
+  })
+}
+
 export async function cleanup(h: Host, s: Location, root: string, name: string, commitID: string,
-  canonical: string | undefined, onRefresh: (main?: Session) => void) {
+  canonical: string | undefined, onRefresh: (main?: Session) => void,
+  matches: (s: Location) => boolean = h.current) {
   const { Dialog, Toast } = h.ctx.services
-  const current = () => h.current(s) && (s.id !== undefined || Dialog.IsOpen("jj-log-home"))
+  const current = () => matches(s) && (s.id !== undefined || Dialog.IsOpen("jj-log-home"))
   // Cleanup tickets belong to one location's plugin instance. Keep all three
   // RPCs on main when the source checkout itself is about to disappear.
   const moving = s.id && root === s.directory && canonical && canonical !== root
@@ -102,22 +157,12 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
   const host = moving ?? s
   let review: Review | undefined
   if (!await h.act(s, "Checking workspace and sessions…", async () => {
-    // A cold main checkout can answer before its plugins have activated.
-    // Only retry unavailable inspection, never a move or removal.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        review = await h.jj<Review>(host, "workspaceInspect", { root, name, commitID })
-        break
-      } catch (e) {
-        if (!moving || (e as { type?: string })?.type !== "rpc.unavailable" || attempt >= 4) throw e
-        await task.wait(.2 * 2 ** attempt)
-        if (!current()) return
-      }
-    }
+    review = await readWorkspace(() => h.jj<Review>(host, "workspaceInspect", { root, name, commitID }), current)
+    if (!review) return
     if (moving && (review.main !== moving.directory || !review.chats.some(c => c.id === moving.id)))
       throw new Error("Could not verify this session and its main checkout. Refresh JJ Log.")
     await idle(h, s, root, review)
-  }, false) || !review || !current()) return
+  }, false, matches) || !review || !current()) return
   const chats = review.chats.map(c => `• ${c.title.replace(/\s+/g, " ")}${c.archived ? " (archived)" : ""} · ${c.id}`)
   if (!await Dialog.ConfirmAsync({
     title: `Clean up workspace ${name}?`, destructive: true, confirmLabel: "Clean up workspace",
@@ -135,7 +180,7 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
     try {
       await idle(h, s, root, confirmed)
       // The server verified the move. Desktop may still be applying its event.
-      if (!current() && !(moving && h.current(moving))) throw new Error("Location changed. Review the workspace again.")
+      if (!current() && !(moving && matches(moving))) throw new Error("Location changed. Review the workspace again.")
       try {
         await h.jj(host, "workspaceRemove", { token: moved.token })
       } finally {
@@ -150,6 +195,6 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
         h.invalidate(moving)
       }
     }
-  })
+  }, "jj", matches)
   if (ok) Toast.Success(`Removed workspace ${name}`, moving && `Session moved to ${moving.directory}`)
 }

@@ -9,7 +9,7 @@ import { confirmRebase, help, setupRevisionMenu, rowCommands, type ActionsFor } 
 import { cap, fileRow, headerSpacing, hover, palette, previewPane, quick, revisionRow, rowHeight, strip } from "./view"
 import { previews, type Preview } from "./preview"
 import { setupRevset } from "./revset"
-import { cleaning, cleanup } from "./workspaces"
+import { cleaning, cleanup, setupSessionCleanup } from "./workspaces"
 
 const start = { directory: "", revset: "", recent: [] as string[], selected: "", preview: true, below: false, ratio: .47, limit: 100 }
 type State = typeof start & { restore?: { from: string; commitID: string } }
@@ -121,6 +121,13 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
     return state
   }
   const keyFor = (revset: string) => `jj:log:${JSON.stringify(revset)}`
+  function restore(saved: State, main: Session, from: string, commitID: string, selected = commitID) {
+    // The old revset can refer to the removed workspace. Restore the actual
+    // revision, even when it was implicitly selected as the old @.
+    store.Set(main.id, { ...saved, directory: main.directory, revset: "", selected, restore: { from, commitID } })
+    h.drop(main, keyFor(""))
+  }
+  setupSessionCleanup(h, (source, main, commitID) => restore(get(source), main, source.directory, commitID))
   ctx.AddDialog({ id: "jj-log-home", title: "JJ Log", size: "x-large", onDismiss: close, render(view) {
     if (!home || !h.current(home)) return hint("The selected project changed. Reopen JJ Log.")
     const bounds = Windows.ParentBounds()
@@ -365,11 +372,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
           // Discard any in-flight pre-removal result. The next render shows
           // the loading state until the new graph is available.
           if (!main) return h.drop(s, keyFor(get(s).revset))
-          // The old revset can refer to the removed workspace. Restore the
-          // actual row, even when it was implicitly selected as the old @.
-          store.Set(main.id, { ...saved, directory: main.directory, revset: "", selected: graphRowID(row),
-            restore: { from: root, commitID: row.commitID } })
-          h.drop(main, keyFor(""))
+          restore(saved, main, root, row.commitID, graphRowID(row))
         }),
         pinned: pin?.commitID === row.commitID, compare: !!pin && pin.commitID !== row.commitID, rebasing: !!source,
         files: () => files(row), diff: () => diff(row, file?.path), pin: () => mark(row), rebase: () => startRebase(row),
