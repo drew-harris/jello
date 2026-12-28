@@ -10,7 +10,7 @@ import { setupArtifacts } from "./features/artifacts/server.ts"
 export default Plugin.define({
   id: "jello",
   async setup(ctx) {
-    await setupJJ(ctx)
+    const watchTitles = await setupJJ(ctx)
     await setupSide(ctx)
     await setupArtifacts(ctx)
     await ctx.rpc.register(Hello, {
@@ -23,7 +23,9 @@ export default Plugin.define({
     const cleanupWorktrees = await setupJJWorktrees(ctx)
     try {
       const cleanupIntelligence = await setupIntelligence(ctx)
+      const stopTitles = watchTitles()
       return () => {
+        stopTitles()
         cleanupWorktrees?.()
         cleanupIntelligence()
       }

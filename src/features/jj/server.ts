@@ -1,4 +1,5 @@
 import { logReads } from "./log/reads.ts"
+import { watchSessionTitles } from "./session-title.ts"
 import type { Plugin } from "@opencode/plugin"
 import { Status } from "./rpc.ts"
 import { readOverview } from "./status.ts"
@@ -162,4 +163,5 @@ export async function setupJJ(ctx: Plugin.Context) {
       return logReads(directory, context.signal).status()
     },
   })
+  return () => watchSessionTitles(ctx, serialize)
 }
