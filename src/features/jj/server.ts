@@ -62,8 +62,8 @@ export async function setupJJ(ctx: Plugin.Context) {
       return workspaces.teardown(directory, token, signal).catch(cleanupFailure(error))
     },
     workspaceMove(input, { signal, error }) {
-      const { directory, token } = input as { directory: string; token: string }
-      return workspaces.move(directory, token, signal).catch(cleanupFailure(error))
+      const { directory, token, deleteSubmodules } = input as { directory: string; token: string; deleteSubmodules?: boolean }
+      return workspaces.move(directory, token, signal, deleteSubmodules).catch(cleanupFailure(error))
     },
     workspaceRemove(input, { signal, error }) {
       const { directory, token } = input as { directory: string; token: string }

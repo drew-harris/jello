@@ -327,6 +327,36 @@ function service(main: string, directory: string, location = main) {
   return { chats, moves, state, actions, session }
 }
 
+test("cleanup reviews populated submodules and rejects newly populated paths", { timeout: 30_000 }, async () =>
+  fixture(async ({ base, root, jj }) => {
+    const path = join(base, "linked")
+    const module = "vendor/local lib"
+    const git = (...args: string[]) => execute("git", args, { cwd: root })
+    const head = (await git("rev-parse", "HEAD")).stdout.trim()
+    await writeFile(join(root, ".gitmodules"), `[submodule "lib"]\n\tpath = ${module}\n\turl = ${root}\n`)
+    await git("add", ".gitmodules")
+    await git("update-index", "--add", "--cacheinfo", `160000,${head},${module}`)
+    await git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "submodule")
+    await jj(["workspace", "add", "--colocate", "--name", "other", "-r", "@-", path])
+    const target = { root: path, name: "other", commitID: await jj(["log", "-r", "@", "--no-graph", "-T", "commit_id"], path) }
+    const { actions, moves } = service(root, path)
+    const { signal } = context()
+    const empty = await actions.inspect(root, target, signal)
+    assert.deepEqual(empty.submodules, [])
+    await execute("git", ["-c", "protocol.file.allow=always", "submodule", "update", "--init"], { cwd: path })
+    await writeFile(join(path, module, "tracked.txt"), "local edits")
+    await assert.rejects(actions.move(root, empty.token, signal), /submodule now contains files/)
+    assert.deepEqual(moves, [])
+    const review = await actions.inspect(root, target, signal)
+    assert.deepEqual(review.submodules, [module])
+    await assert.rejects(actions.move(root, review.token, signal), /Confirm deletion/)
+    const strategy = createJJWorktreeStrategy(root, defaults)
+    await assert.rejects(strategy.remove({ directory: path, force: false }, context()), /submodule contents/)
+    const moved = await actions.move(root, (await actions.inspect(root, target, signal)).token, signal, true)
+    await actions.remove(root, moved.token, signal)
+    await assert.rejects(access(path))
+  }))
+
 test("cleanup runs only the reviewed main command, then rechecks before moving sessions", { timeout: 30_000 }, async () =>
   fixture(async ({ base, root, jj }) => {
     const path = join(base, "linked checkout")

@@ -6,6 +6,7 @@ import type { WorktreeDefinition } from "@opencode/plugin/promise/worktree"
 import { abortable } from "../../../shared/server/async-cache.ts"
 import { runCommand } from "../../../shared/server/command.ts"
 import { runJJ, validateCommitID } from "../command.ts"
+import { populatedSubmodules, submodulePaths } from "./checkout.ts"
 import type { JJWorktreeOptions } from "./options.ts"
 import { absolutePath, contains, jjRepository, missing } from "./repository.ts"
 
@@ -215,13 +216,16 @@ export function createJJWorktreeStrategy(
           if (sparse.stdout.trim() !== ".") {
             throw new Worktree.OperationError({ message: "This is a sparse JJ workspace. Files outside its sparse patterns may not be snapshotted; force removal deletes them permanently.", forceRequired: true })
           }
+          const paths = await submodulePaths(jj, target.root, signal, "@")
+          const populated = await populatedSubmodules(target.root, paths, signal)
+          if (populated.length) throw new Worktree.OperationError({
+            message: `Force removal permanently deletes all submodule contents, including local changes: ${populated.map(p => JSON.stringify(p)).join(", ")}`,
+            forceRequired: true,
+          })
           // JJ snapshots tracked changes but deletes ignored files. Git can find
           // untracked/ignored directories without recursively listing huge build
           // trees. Without a matching Git checkout, require explicit confirmation.
           try {
-            // Git's parent index doesn't report ignored content inside tracked
-            // submodules. Don't infer that such a checkout is disposable.
-            try { await lstat(join(target.root, ".gitmodules")); throw new Error("Submodule checkout") } catch (error) { if (!missing(error)) throw error }
             const git = { cwd: target.root, signal, timeout: options.readTimeoutMs, maxBuffer: options.maxOutputBytes }
             const top = await runCommand("git", ["rev-parse", "--show-toplevel"], git)
             if (await realpath(top.stdout.trim()) !== target.root) throw new Error("Not a colocated Git checkout")

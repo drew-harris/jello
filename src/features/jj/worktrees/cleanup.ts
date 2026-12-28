@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises"
 import { resolve } from "node:path"
 import type { Plugin } from "@opencode/plugin"
 import { validateCommitID } from "../command.ts"
-import { checkCheckout, snapshot } from "./checkout.ts"
+import { checkCheckout, populatedSubmodules, snapshot } from "./checkout.ts"
 import { worktreeOptions } from "./options.ts"
 import { contains, jjRepository, missing } from "./repository.ts"
 import { visibleCommit, workspaceTools } from "./strategy.ts"
@@ -12,7 +12,7 @@ import { readTeardown, runTeardown } from "./teardown.ts"
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>
 type Target = { root: string; name: string; commitID: string }
 type Chat = { id: string; title: string; archived: boolean }
-type Review = { target: Target; stamp: string; main: string; store: string; chats: Chat[]; teardown?: string }
+type Review = { target: Target; checkout: Awaited<ReturnType<typeof checkCheckout>>; main: string; store: string; chats: Chat[]; teardown?: string }
 type Phase = "teardown" | "move" | "remove"
 
 function chat(session: Session): Chat {
@@ -96,11 +96,16 @@ export function workspaceActions(ctx: Plugin.Context) {
       const chats = await inventory(ctx, tree.root, signal)
       if (previous && JSON.stringify(chats) !== JSON.stringify(phase === "remove" ? [] : previous.chats))
         throw new Error("Workspace sessions changed. Review cleanup again.")
-      const stamp = await checkCheckout(tree.root, tree.canonical, target.commitID, target.name, options, tools, signal)
-      if (previous && stamp !== previous.stamp) throw new Error("Workspace identity changed. Review cleanup again.")
+      const checkout = await checkCheckout(tree.root, tree.canonical, target.commitID, target.name, options, tools, signal, previous?.checkout.paths)
+      if (previous && previous.checkout.stamp !== checkout.stamp) throw new Error("Workspace identity changed. Review cleanup again.")
+      function verifySubmodules(paths: string[]) {
+        if (previous && paths.some(path => !previous.checkout.populated.includes(path)))
+          throw new Error("A submodule now contains files. Review cleanup again.")
+      }
+      verifySubmodules(checkout.populated)
       const teardown = await readTeardown(tree.canonical)
       if (previous && previous.teardown !== teardown) throw new Error("Workspace teardown changed. Review cleanup again.")
-      const review = { target, main: tree.canonical, store: tree.store, stamp, chats, teardown }
+      const review = { target, main: tree.canonical, store: tree.store, checkout, chats, teardown }
       if (phase === "teardown" && teardown) await runTeardown(teardown, tree.canonical, target, options, signal)
       async function verify(expected: Chat, path: string) {
         const s = await ctx.session.get({ sessionID: expected.id }, { signal })
@@ -129,6 +134,7 @@ export function workspaceActions(ctx: Plugin.Context) {
         // Query this directory again after the slow registration checks.
         const latest = await ctx.session.list({ directory: tree.root, limit: 1 }, { signal })
         if (latest.data.length || latest.cursor.next) throw new Error("Workspace sessions changed. Review cleanup again.")
+        verifySubmodules(await populatedSubmodules(tree.root, checkout.paths, signal))
       }
       signal.throwIfAborted()
       return { result: review, remove: true, beforeDelete }
@@ -161,15 +167,17 @@ export function workspaceActions(ctx: Plugin.Context) {
     async inspect(directory: string, target: Target, signal: AbortSignal) {
       const review = await check(directory, target, signal, "inspect")
       const { main, chats, teardown } = review
-      return { token: issue(review, teardown ? "teardown" : "move"), main, chats, ...(teardown && { teardown }) }
+      return { token: issue(review, teardown ? "teardown" : "move"), main, chats, submodules: review.checkout.populated, ...(teardown && { teardown }) }
     },
     async teardown(directory: string, token: string, signal: AbortSignal) {
       const review = consume(token, "teardown")
       await check(directory, review.target, signal, "teardown", review)
       return { token: issue(review, "move") }
     },
-    async move(directory: string, token: string, signal: AbortSignal) {
+    async move(directory: string, token: string, signal: AbortSignal, deleteSubmodules = false) {
       const review = consume(token, "move")
+      if (review.checkout.populated.length && deleteSubmodules !== true)
+        throw new Error("Confirm deletion of submodule contents before cleanup.")
       await check(directory, review.target, signal, "move", review)
       return { token: issue(review, "remove") }
     },

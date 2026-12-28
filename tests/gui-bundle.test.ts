@@ -211,7 +211,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
                 workspaceCreate: { directory: "/new" },
                 workspaceOpen: { directory: input.root },
                 workspaceTeardown: { token: "torn-down" },
-                workspaceInspect: { token: "before", main: "/work", teardown, chats: selfCleanup && selfCleanup !== "missing"
+                workspaceInspect: { token: "before", main: "/work", teardown, submodules: teardown ? ["vendor/btorrent"] : [], chats: selfCleanup && selfCleanup !== "missing"
                   ? [{ id: s.id, title: "This session", archived: false }] : [{ id: "ses_old", title: "Old", archived: true }] },
                 workspaceMove: { token: "moved" }, workspaceRemove: { removed: true },
               }[method]
@@ -1054,6 +1054,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.ok(!menuItems.some(c => c.label === "Diff against default branch" || c.label === "Commit working copy"))
     assert.match(cleanupBody, /ignored files.*Old \(archived\)/s)
     assert.match(cleanupBody, /make dev-down/)
+    assert.match(cleanupBody, /permanently deletes all files.*vendor\/btorrent/s)
     assert.deepEqual(workspaceCalls.map(c => c.method), ["workspaceInspect"])
     assert.equal(workspaceCalls[0].root, "/two")
     confirm = true
@@ -1067,11 +1068,14 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(workspaceCalls.at(-1)?.method, "workspaceMove")
     assert.equal(workspaceCalls.at(-2)?.method, "workspaceTeardown")
     assert.equal(workspaceCalls.at(-1)?.token, "torn-down")
+    assert.equal(workspaceCalls.at(-1)?.deleteSubmodules, true)
     assert.match(errors.pop()!, /Sessions moved to main/)
     teardown = undefined
     blocker = ""
     await chooseWorkspaceAction()
     assert.deepEqual(workspaceCalls.slice(-3).map(c => c.method), ["workspaceInspect", "workspaceMove", "workspaceRemove"])
+    assert.doesNotMatch(cleanupBody, /submodules/)
+    assert.equal(workspaceCalls.at(-2)?.deleteSubmodules, undefined)
     assert.equal(workspaceCalls.at(-1)?.token, "moved")
     assert.match(home(), /Reading JJ log/)
     assert.ok(!controls.some(c => c.onContextMenu))

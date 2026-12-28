@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, realpath } from "node:fs/promises"
+import { lstat, opendir, readdir, readFile, realpath } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { runCommand } from "../../../shared/server/command.ts"
 import { validateCommitID } from "../command.ts"
@@ -11,6 +11,29 @@ async function exists(path: string) {
 }
 
 type Tools = ReturnType<typeof workspaceTools>
+// Gitlinks in the reviewed tree are authoritative even if .gitmodules is absent.
+export async function submodulePaths(jj: Tools["jj"], root: string, signal: AbortSignal, revision: string) {
+  const { stdout } = await jj(["file", "list", "--ignore-working-copy", "-r", revision, "-T",
+    String.raw`if(file_type == "git-submodule", json(path) ++ "\n")`], root, signal)
+  return stdout.split("\n").filter(Boolean).map(line => JSON.parse(line) as string)
+}
+
+export async function populatedSubmodules(root: string, paths: string[], signal: AbortSignal) {
+  const populated: string[] = []
+  for (const path of paths) {
+    signal.throwIfAborted()
+    const dir = join(root, path)
+    try {
+      if (!contains(root, dir) || await realpath(dir) !== dir)
+        throw new Error(`Review the linked submodule path manually: ${path}`)
+      const entries = await opendir(dir)
+      try { if (await entries.read()) populated.push(path) }
+      finally { await entries.close() }
+    } catch (error) { if (!missing(error)) throw error }
+  }
+  return populated
+}
+
 export async function snapshot(tools: Tools, signal: AbortSignal, root: string, name: string, commitID: string) {
   // Read all three identifiers from the same operation that snapshots the
   // target. Another workspace can be on the very same commit.
@@ -29,19 +52,19 @@ export async function snapshot(tools: Tools, signal: AbortSignal, root: string, 
 // Cleanup may discard ignored files after explicit confirmation. It must never
 // silently discard a staged version, an unsnapshotted file or another checkout.
 export async function checkCheckout(root: string, main: string, commitID: string, name: string,
-  options: JJWorktreeOptions, tools: Tools, signal: AbortSignal) {
+  options: JJWorktreeOptions, tools: Tools, signal: AbortSignal, knownPaths?: string[]) {
   const jj = async (...args: string[]) => (await tools.jj(args, root, signal)).stdout
   const git = async (cwd: string, ...args: string[]) => (await runCommand("git",
     ["--no-optional-locks", "--no-replace-objects", ...args],
     { cwd, signal, timeout: options.readTimeoutMs, maxBuffer: options.maxOutputBytes })).stdout.replace(/\r?\n$/, "")
   const marker = join(root, ".git")
-  const [colocated, modules, sparse, current] = await Promise.all([
-    exists(marker), exists(join(root, ".gitmodules")),
+  const [colocated, sparse, current] = await Promise.all([
+    exists(marker),
     jj("sparse", "list", "--ignore-working-copy"),
     jj("workspace", "list", "--ignore-working-copy", "-T", "if(current_workspace, name)"),
   ])
-  if (modules || sparse.trim() !== ".")
-    throw new Error("Review sparse or submodule workspaces manually before removal.")
+  if (sparse.trim() !== ".")
+    throw new Error("Review sparse workspaces manually before removal.")
   if (current !== name) throw new Error("JJ workspace registration does not match the checkout.")
 
   let admin = ""
@@ -69,7 +92,7 @@ export async function checkCheckout(root: string, main: string, commitID: string
     // Check the index before letting JJ import anything from Git.
     const [flags] = await Promise.all([
       git(root, "ls-files", "-v", "-z"),
-      git(root, "diff", "--cached", "--quiet", "--no-ext-diff", "HEAD", "--").catch(() => {
+      git(root, "diff", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "HEAD", "--").catch(() => {
         throw new Error("Cannot verify a clean Git index. Save staged changes before cleanup.")
       }),
     ])
@@ -77,6 +100,8 @@ export async function checkCheckout(root: string, main: string, commitID: string
   }
 
   const [parent, other] = await snapshot(tools, signal, root, name, commitID)
+  const paths = knownPaths ?? await submodulePaths(tools.jj, root, signal, `commit_id(${commitID})`)
+  const populated = await populatedSubmodules(root, paths, signal)
   const tracked = async () => {
     const files = await jj("file", "list", "--ignore-working-copy", "-r", `commit_id(${commitID})`, "-T", String.raw`json(path) ++ "\n"`)
     return new Set<string>(files.split("\n").filter(Boolean).map(line => JSON.parse(line)))
@@ -108,6 +133,7 @@ export async function checkCheckout(root: string, main: string, commitID: string
         signal.throwIfAborted()
         if (!dir && item.name === ".jj") continue
         const path = join(dir, item.name)
+        if (item.isDirectory() && paths.includes(path)) continue
         if (item.isDirectory() && ![".git", ".jj"].includes(item.name)) await visit(path)
         else if (!files.has(path) || !(item.isFile() || item.isSymbolicLink()))
           throw new Error(`Move untracked or ignored files before cleanup: ${path}`)
@@ -120,5 +146,5 @@ export async function checkCheckout(root: string, main: string, commitID: string
       const stat = await lstat(path, { bigint: true })
       return [path, String(stat.dev), String(stat.ino), String(stat.birthtimeNs)]
     }))
-  return JSON.stringify(stamps)
+  return { stamp: JSON.stringify(stamps), paths, populated }
 }

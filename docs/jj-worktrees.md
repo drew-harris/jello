@@ -119,6 +119,11 @@ Check the directory, commit and list of sessions, including archived sessions.
 **Ignored files in a colocated workspace are permanently deleted.** Move
 anything valuable elsewhere first. A changed snapshot requires another review.
 
+Empty submodules need no extra confirmation. For populated submodules, the
+dialog lists the paths and asks you to delete their contents with the workspace.
+JJ does not snapshot changes inside them. If another submodule gains files
+after review, cleanup stops for a new confirmation.
+
 When cleaning up the current workspace, Jello runs cleanup from the main
 checkout. OpenCode moves the same session to main and records the directory
 change in the conversation. JJ Log reopens main’s default log and selects the
@@ -129,7 +134,7 @@ copy. Selecting a revision leaves main’s working copy unchanged.
 Cleanup checks the registered JJ name, checkout and store, verifies the
 Git worktree and index when colocated, and refuses main, nested,
 conflicted, sparse or otherwise unverifiable targets. Non-colocated cleanup
-requires every file to be in the JJ snapshot. Close drafts and terminals and
+requires every file outside submodules to be in the JJ snapshot. Close drafts and terminals and
 finish jobs, shells and queued work first. Desktop checks activity through the
 selected server’s API; missing activity information stops cleanup.
 
@@ -190,7 +195,7 @@ Without force:
    be snapshotted.
 3. Require a matching Git checkout, with no untracked/ignored files or directories.
    The check includes ignored build outputs, but collapses untracked directories
-   instead of recursively enumerating their contents. Submodule-layout markers
+   instead of recursively enumerating their contents. Populated submodules
    or an inconclusive safety check require force too.
 
 **Force permanently deletes ignored/untracked files.** JJ snapshots tracked edits

@@ -1,6 +1,6 @@
 import { message, result, route, type Host, type Location } from "../host"
 
-type Review = { token: string; main: string; teardown?: string; chats: { id: string; title: string; archived: boolean }[] }
+type Review = { token: string; main: string; teardown?: string; submodules?: string[]; chats: { id: string; title: string; archived: boolean }[] }
 
 type DraftTarget = { commitID: string } | { commitID: string; name: string; root: string }
 
@@ -165,8 +165,11 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
   }, false, matches) || !review || !current()) return
   const chats = review.chats.map(c => `• ${c.title.replace(/\s+/g, " ")}${c.archived ? " (archived)" : ""} · ${c.id}`)
   if (!await Dialog.ConfirmAsync({
-    title: `Clean up workspace ${name}?`, destructive: true, confirmLabel: "Clean up workspace",
+    title: `Clean up workspace ${name}?`, destructive: true,
+    confirmLabel: review.submodules?.length ? "Delete workspace and submodules" : "Clean up workspace",
     body: `${root}\nRevision ${commitID.slice(0, 12)}\n\n` +
+      (review.submodules?.length ? "Cleanup permanently deletes all files in these submodules, including local changes. JJ does not snapshot their contents.\n" +
+        review.submodules.map(path => `• ${JSON.stringify(path)}`).join("\n") + "\n\n" : "") +
       (review.teardown ? `Run this shell command in the workspace before moving sessions:\n${review.teardown}\n\n` : "") +
       (moving ? `This session will move to ${review.main} before the workspace is removed.\n\n` : "") +
       "JJ may discard an empty, undescribed change. Removing this directory permanently deletes ignored files. " +
@@ -185,7 +188,9 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
   }, false, matches)) return
   const ok = await h.act(s, cleaning, async () => {
     await checkIdle()
-    const moved = await h.jj<{ token: string }>(host, "workspaceMove", { token })
+    const moved = await h.jj<{ token: string }>(host, "workspaceMove", {
+      token, ...(confirmed.submodules?.length && { deleteSubmodules: true }),
+    })
     try {
       await idle(h, s, root, confirmed)
       // The server verified the move. Desktop may still be applying its event.

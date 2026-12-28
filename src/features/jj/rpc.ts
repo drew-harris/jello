@@ -84,7 +84,8 @@ export const Status = Rpc.define({
     workspaceInspect: {
       errors: cleanupErrors,
       input: workspaceTarget,
-      output: { type: "object", properties: { token, main: directory, teardown: { type: "string" }, chats: { type: "array", items: {
+      output: { type: "object", properties: { token, main: directory, teardown: { type: "string" },
+        submodules: { type: "array", items: { type: "string" } }, chats: { type: "array", items: {
         type: "object", properties: { id: { type: "string" }, title: { type: "string" }, archived: { type: "boolean" } },
         required: ["id", "title", "archived"], additionalProperties: false,
       } } }, required: ["token", "main", "chats"], additionalProperties: false },
@@ -96,7 +97,7 @@ export const Status = Rpc.define({
     },
     workspaceMove: {
       errors: cleanupErrors,
-      input: cleanupStep,
+      input: { ...cleanupStep, properties: { ...cleanupStep.properties, deleteSubmodules: { type: "boolean" } } },
       output: { type: "object", properties: { token }, required: ["token"], additionalProperties: false },
     },
     workspaceRemove: {
