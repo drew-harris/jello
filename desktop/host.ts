@@ -157,7 +157,7 @@ export function createHost(ctx: WindowContext) {
   // finishes. Keep the same session busy across both directories.
   const operationKey = (s: Location) => s.id ? JSON.stringify([s.serverId, s.id]) : scope(s)
   function working(s: Location) { busy.Version(); return pending.get(operationKey(s)) }
-  async function act(s: Location, title: string, action: () => Promise<void>, prefix = "jj") {
+  async function act(s: Location, title: string, action: () => Promise<void>, prefix: string | false = "jj") {
     if (!current(s) || working(s)) return false
     const key = operationKey(s)
     pending.set(key, title)
@@ -167,13 +167,15 @@ export function createHost(ctx: WindowContext) {
       await action()
       return true
     } catch (e) {
+      // Even a failed inspection may have snapshotted a changed checkout.
+      if (prefix === false) invalidate(s, "jj")
       Toast.Error("Jello", message(e))
       return false
     } finally {
       toast.Dismiss()
       pending.delete(key)
       busy.Fire()
-      invalidate(s, prefix)
+      if (prefix !== false) invalidate(s, prefix)
     }
   }
   return { ctx, prefs, read, peek, rpc, jj, act, current, visit, working, invalidate,

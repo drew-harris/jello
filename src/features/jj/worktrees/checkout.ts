@@ -35,19 +35,26 @@ export async function checkCheckout(root: string, main: string, commitID: string
     ["--no-optional-locks", "--no-replace-objects", ...args],
     { cwd, signal, timeout: options.readTimeoutMs, maxBuffer: options.maxOutputBytes })).stdout.replace(/\r?\n$/, "")
   const marker = join(root, ".git")
-  const colocated = await exists(marker)
-  if (await exists(join(root, ".gitmodules")) || (await jj("sparse", "list", "--ignore-working-copy")).trim() !== ".")
+  const [colocated, modules, sparse, current] = await Promise.all([
+    exists(marker), exists(join(root, ".gitmodules")),
+    jj("sparse", "list", "--ignore-working-copy"),
+    jj("workspace", "list", "--ignore-working-copy", "-T", "if(current_workspace, name)"),
+  ])
+  if (modules || sparse.trim() !== ".")
     throw new Error("Review sparse or submodule workspaces manually before removal.")
-  const current = await jj("workspace", "list", "--ignore-working-copy", "-T", "if(current_workspace, name)")
   if (current !== name) throw new Error("JJ workspace registration does not match the checkout.")
 
   let admin = ""
   if (colocated) {
-    const common = await git(main, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    admin = await git(root, "rev-parse", "--absolute-git-dir")
-    if (!(await lstat(marker)).isFile() || dirname(admin) !== join(common, "worktrees") ||
-        await realpath(admin) !== admin || await git(root, "rev-parse", "--show-toplevel") !== root ||
-        await git(root, "rev-parse", "--path-format=absolute", "--git-common-dir") !== common ||
+    const [common, registration] = await Promise.all([
+      git(main, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+      git(root, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--show-toplevel", "--git-common-dir"),
+    ])
+    const paths = registration.split("\n")
+    admin = paths[0]
+    if (paths.length !== 3 || paths[1] !== root || paths[2] !== common ||
+        !(await lstat(marker)).isFile() || dirname(admin) !== join(common, "worktrees") ||
+        await realpath(admin) !== admin ||
         resolve(admin, (await readFile(join(admin, "gitdir"), "utf8")).replace(/\r?\n$/, "")) !== marker)
       throw new Error("Git worktree registration does not point back to this checkout.")
     const markers = new Set(await readdir(admin))
@@ -59,12 +66,14 @@ export async function checkCheckout(root: string, main: string, commitID: string
     if (!entry || entry === trees[0] || !entry.includes("\0detached") ||
         trees.some(t => t !== entry && t.startsWith("worktree ") && contains(root, t.split("\0")[0].slice(9))))
       throw new Error("Cleanup requires a standalone, detached Git worktree.")
-    const flags = await git(root, "ls-files", "-v", "-z")
-    if (/(?:^|\0)[a-zS] /.test(flags)) throw new Error("Git skips changes to some files. Review the checkout manually.")
     // Check the index before letting JJ import anything from Git.
-    await git(root, "diff", "--cached", "--quiet", "--no-ext-diff", "HEAD", "--").catch(() => {
-      throw new Error("Cannot verify a clean Git index. Save staged changes before cleanup.")
-    })
+    const [flags] = await Promise.all([
+      git(root, "ls-files", "-v", "-z"),
+      git(root, "diff", "--cached", "--quiet", "--no-ext-diff", "HEAD", "--").catch(() => {
+        throw new Error("Cannot verify a clean Git index. Save staged changes before cleanup.")
+      }),
+    ])
+    if (/(?:^|\0)[a-zS] /.test(flags)) throw new Error("Git skips changes to some files. Review the checkout manually.")
   }
 
   const [parent, other] = await snapshot(tools, signal, root, name, commitID)

@@ -28,6 +28,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const s = { id: "ses_parent", serverId: "remote", directory: "/work", projectId: "p", busy: false, parentId: "" }
     let routed = s
     let selfCleanup = ""
+    let duringRemoval: (() => void) | undefined
     let coldMain = false
     type Options = Record<string, any>
     const openedFiles: string[][] = []
@@ -198,6 +199,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
                 return { ok: false, status: 400, json: { _tag: "RpcError", type: "rpc.unavailable" } }
               }
               workspaceCalls.push({ method, ...input, server: options.server })
+              if (method === "workspaceRemove") duringRemoval?.()
               if (selfCleanup && method === "workspaceMove" && selfCleanup !== "delayed")
                 routed = selfCleanup === "switched" ? { ...s, id: "ses_unrelated" } : s
               const output = {
@@ -1032,7 +1034,11 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       await drain()
     }
     confirm = false
+    const beforeInspection = logCalls.filter(c => c.method === "log").length
     await chooseWorkspaceAction()
+    home()
+    await drain()
+    assert.equal(logCalls.filter(c => c.method === "log").length, beforeInspection)
     assert.equal(menuItems.filter(c => c.label.startsWith("Open workspace draft")).length, 2)
     assert.equal(menuItems.filter(c => c.label.startsWith("Cleanup Workspace")).length, 2)
     for (const title of ["Rebase onto…", "Git push", "Abandon"])
@@ -1055,6 +1061,9 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     await chooseWorkspaceAction()
     assert.deepEqual(workspaceCalls.slice(-3).map(c => c.method), ["workspaceInspect", "workspaceMove", "workspaceRemove"])
     assert.equal(workspaceCalls.at(-1)?.token, "moved")
+    assert.match(home(), /Reading JJ log/)
+    assert.ok(!controls.some(c => c.onContextMenu))
+    await drain()
     dialogs.get(dialog)!.onDismiss()
     for (const at of ["home.main", "new-session.composer.after"]) {
       location.kind = at === "home.main" ? "home" : "draft"
@@ -1243,6 +1252,10 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     // The move event can reach the window before or after workspaceRemove.
     location = { kind: "session", server: s.serverId, directory: "/two" }
     menuChoice = "Cleanup Workspace… · two"
+    duringRemoval = () => {
+      assert.match(log(), /Cleaning up JJ workspace/)
+      assert.ok(!controls.some(c => c.onContextMenu))
+    }
     for (selfCleanup of ["busy", "missing", "switched", "immediate", "delayed", "removed"]) {
       routed = { ...s, directory: "/two", busy: selfCleanup === "busy" }
       coldMain = selfCleanup === "immediate"
@@ -1284,7 +1297,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       assert.equal(successes.at(-1), "Removed workspace two")
       if (selfCleanup === "delayed") assert.match(log(), /Moving session to \/work/)
       routed = s
-      log()
+      assert.match(log(), /Restoring revision in JJ log/)
       await drain()
       log()
       if (selfCleanup !== "immediate") {

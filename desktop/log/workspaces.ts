@@ -64,12 +64,17 @@ async function idle(h: Host, s: Location, root: string, review: Review) {
   if (Tabs.List().some(tab => tab.server === s.serverId && !tab.sessionId &&
       (tab.directory === root || tab.directory.startsWith(root + "/") || tab.directory.startsWith(root + "\\"))))
     throw new Error("Close drafts in the workspace before cleanup.")
-  const [active, shells, ptys] = await Promise.all([get("session/active"), list("shell"), list("pty")])
-  if (!active || typeof active !== "object" || Array.isArray(active)) throw new Error("Could not verify active sessions.")
-  if (shells.some(item => !["exited", "timeout", "killed"].includes(item.status)) || ptys.some(item => item.status !== "exited"))
-    throw new Error("Stop running shells and terminals in this workspace first.")
-  for (const chat of review.chats) {
-    if (active[chat.id]) throw new Error(`Wait for “${chat.title}” to finish.`)
+  // Overlap session and workspace requests, with at most nine requests
+  // in flight even for workspaces with many archived sessions.
+  const workspace = async () => {
+    const [active, shells, ptys] = await Promise.all([get("session/active"), list("shell"), list("pty")])
+    if (!active || typeof active !== "object" || Array.isArray(active)) throw new Error("Could not verify active sessions.")
+    if (shells.some(item => !["exited", "timeout", "killed"].includes(item.status)) || ptys.some(item => item.status !== "exited"))
+      throw new Error("Stop running shells and terminals in this workspace first.")
+    for (const chat of review.chats)
+      if (active[chat.id]) throw new Error(`Wait for “${chat.title}” to finish.`)
+  }
+  const check = async (chat: Review["chats"][number]) => {
     const id = encodeURIComponent(chat.id)
     const [inbox, jobs, terminals] = await Promise.all([
       list(`session/${id}/inbox`), list(`experimental/job?sessionID=${id}&status=running&descendants=true`),
@@ -78,10 +83,15 @@ async function idle(h: Host, s: Location, root: string, review: Review) {
     if (inbox.length || jobs.length || terminals.some(item => item.status !== "exited"))
       throw new Error(`Finish queued work and jobs and close running terminals in “${chat.title}” first.`)
   }
+  const checks = [workspace, ...review.chats.map(chat => () => check(chat))]
+  for (let i = 0; i < checks.length; i += 3)
+    await Promise.all(checks.slice(i, i + 3).map(run => run()))
 }
 
+export const cleaning = "Cleaning up JJ workspace…"
+
 export async function cleanup(h: Host, s: Location, root: string, name: string, commitID: string,
-  canonical: string | undefined, onMoved: (main: Session) => void) {
+  canonical: string | undefined, onRefresh: (main?: Session) => void) {
   const { Dialog, Toast } = h.ctx.services
   const current = () => h.current(s) && (s.id !== undefined || Dialog.IsOpen("jj-log-home"))
   // Cleanup tickets belong to one location's plugin instance. Keep all three
@@ -107,7 +117,7 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
     if (moving && (review.main !== moving.directory || !review.chats.some(c => c.id === moving.id)))
       throw new Error("Could not verify this session and its main checkout. Refresh JJ Log.")
     await idle(h, s, root, review)
-  }) || !review || !current()) return
+  }, false) || !review || !current()) return
   const chats = review.chats.map(c => `• ${c.title.replace(/\s+/g, " ")}${c.archived ? " (archived)" : ""} · ${c.id}`)
   if (!await Dialog.ConfirmAsync({
     title: `Clean up workspace ${name}?`, destructive: true, confirmLabel: "Clean up workspace",
@@ -118,7 +128,7 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
       (chats.length ? `Move ${chats.length} session${chats.length === 1 ? "" : "s"} to ${review.main}:\n${chats.join("\n")}` : "No linked sessions."),
   }) || !current()) return
   const confirmed = review
-  const ok = await h.act(s, "Cleaning up JJ workspace…", async () => {
+  const ok = await h.act(s, cleaning, async () => {
     await idle(h, s, root, confirmed)
     if (!current()) throw new Error("Location changed. Review the workspace again.")
     const moved = await h.jj<{ token: string }>(host, "workspaceMove", { token: confirmed.token })
@@ -126,12 +136,17 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
       await idle(h, s, root, confirmed)
       // The server verified the move. Desktop may still be applying its event.
       if (!current() && !(moving && h.current(moving))) throw new Error("Location changed. Review the workspace again.")
-      await h.jj(host, "workspaceRemove", { token: moved.token })
+      try {
+        await h.jj(host, "workspaceRemove", { token: moved.token })
+      } finally {
+        // Removal can succeed even if refreshing OpenCode's inventory fails.
+        if (!moving) onRefresh()
+      }
     } catch (e) {
       throw new Error(`${confirmed.chats.length ? "Sessions moved to main. " : ""}${message(e)}`)
     } finally {
       if (moving) {
-        onMoved(moving)
+        onRefresh(moving)
         h.invalidate(moving)
       }
     }

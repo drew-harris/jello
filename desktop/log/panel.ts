@@ -9,7 +9,7 @@ import { confirmRebase, help, setupRevisionMenu, rowCommands, type ActionsFor } 
 import { cap, fileRow, headerSpacing, hover, palette, previewPane, quick, revisionRow, rowHeight, strip } from "./view"
 import { previews, type Preview } from "./preview"
 import { setupRevset } from "./revset"
-import { cleanup } from "./workspaces"
+import { cleaning, cleanup } from "./workspaces"
 
 const start = { directory: "", revset: "", recent: [] as string[], selected: "", preview: true, below: false, ratio: .47, limit: 100 }
 type State = typeof start & { restore?: { from: string; commitID: string } }
@@ -153,6 +153,10 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
     },
   })
   function renderLog(view: View, s: Location, width: number, height: number) {
+      const working = h.working(s)
+      // A move event can arrive before removal. Don't load main's old graph
+      // or expose actions on the disappearing workspace in the meantime.
+      if (working === cleaning) return hint(cleaning)
       if (local?.scope !== scope(s)) {
         local?.connection.Disconnect()
         local = create(s)
@@ -205,7 +209,6 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const index = cursorIndex(rows, saved.selected)
       const selected = rows[index]
       const active = selected?.commit
-      const working = h.working(s)
       const source = tab.source
       const pin = tab.pin
       const base = pin?.commitID !== active?.commitID ? pin : undefined
@@ -359,6 +362,9 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const commandsFor = (row: TreeCommit) => rowCommands(h, s, row, actions, {
         canonical: data?.canonical,
         cleanup: (root, name) => cleanup(h, s, root, name, row.commitID, data?.canonical, main => {
+          // Discard any in-flight pre-removal result. The next render shows
+          // the loading state until the new graph is available.
+          if (!main) return h.drop(s, keyFor(get(s).revset))
           // The old revset can refer to the removed workspace. Restore the
           // actual row, even when it was implicitly selected as the old @.
           store.Set(main.id, { ...saved, directory: main.directory, revset: "", selected: graphRowID(row),
@@ -476,7 +482,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
               help: "Revision actions", onPress: () => openMenu(s, commands) }),
           ]),
         (!data || !!history.error) && ui.col({ w: "full", pad: 10, maxH: 160, scrollY: true }, [
-          feedback(history, "Reading JJ log…"),
+          feedback(history, saved.restore ? "Restoring revision in JJ log…" : "Reading JJ log…"),
           !!history.error && !!revset && button("Reset revset", () => apply("")),
         ]),
         data && !rows.length && ui.col({ w: "full", pad: 12, gap: 6 }, [

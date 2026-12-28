@@ -30,13 +30,17 @@ async function inventory(ctx: Plugin.Context, root: string, signal: AbortSignal)
   do {
     signal.throwIfAborted()
     const page = await ctx.session.list({ limit: 100, cursor }, { signal })
+    // Resolve each distinct directory once per inventory, in bounded batches.
+    const unseen = [...new Set(page.data.map(s => resolve(s.location.directory)))].filter(path => !paths.has(path))
+    for (let i = 0; i < unseen.length; i += 8) {
+      signal.throwIfAborted()
+      await Promise.all(unseen.slice(i, i + 8).map(async path => {
+        try { paths.set(path, await realpath(path)) } catch (e) { if (!missing(e)) throw e; paths.set(path, path) }
+      }))
+    }
     for (const s of page.data) {
       const path = resolve(s.location.directory)
-      let actual = paths.get(path)
-      if (!actual) {
-        try { actual = await realpath(path) } catch (e) { if (!missing(e)) throw e; actual = path }
-        paths.set(path, actual)
-      }
+      const actual = paths.get(path)!
       if (!contains(root, actual) && !contains(root, path)) continue
       if (actual !== root || path !== root || s.location.directory !== root)
         throw new Error(`Move nested or aliased session “${s.title || s.id}” out of the workspace first.`)
