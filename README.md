@@ -148,12 +148,28 @@ for workspace configuration. The existing `jjDiffBase`, `jjStackPrefix`,
 | Peek source | Click a TypeScript or JavaScript symbol to enable the query toolbar. Use **F12** for definitions, **Shift+F12** for references and **Shift+K** for hover information. **Alt+Left/Right** navigates history. In a source card, click a symbol for hover information or ⌘-click for its definition. |
 | Side chat | **+ Side chat**, **⌘⌥N**, `/side`, or `/side question`. Only the child receives the question. Both sessions share files. |
 | Sessions | `/sessions` shows the project tree, recovery controls and Relay inbox. Relay saves completed work for the parent; **Attach Relay** adds it to the parent's draft for review. |
+| Session Replay | `/replay` opens the first recorded edit. **j/k** or arrows step through edits, **h/l** jump between hunks and **Esc** closes. |
 | Move session to local repository | In the command palette, run **Move session to local repository** to move the idle session to the project’s main checkout on the same server. The worktree and its files stay in place. |
 | Preferences | **Settings → Jello** controls JJ status, review layout, wrapping and side-chat visibility. Choose **Sonokai** under Appearance. |
 
 Use Ctrl in place of ⌘ on Windows and Linux. **Hide side chats** uses
 `Sessions.SetOwner` for the host's session and tab lists once a project is
 visited. The native API doesn't promise to filter Inbox or search results.
+
+Replay shows each file edit in order in a full-screen dialog. Click a group
+of consecutive commands to expand or collapse it. Failed commands are marked
+even when collapsed. Navigation skips commands, prompts, replies and errors.
+**[ / ]** jump between
+edits to the same file, **g/G** select the first/last loaded edit, **t**
+toggles split view and **Ctrl+D/U** scroll half a page. Stepping past the
+last edit loads more history. **Combined diff** shows the net change for
+the selected prompt. When only tool inputs survive, **Relative lines**
+indicates excerpt numbering. Replay never executes commands or restores files.
+
+**Explain changes** asks for confirmation before sending the prompt and
+edit excerpts to the session model (or the default model). This can incur
+model charges. The generated overview and step annotations stay in the
+dialog. Available for fully loaded chapters with 1–32 recorded edits.
 
 Complete `jello-quote`, `jello-diff`, `jello-stack` and `jello-session` JSON
 fences render native cards. Use `jello_references` for actual IDs. For example:

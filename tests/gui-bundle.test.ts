@@ -74,7 +74,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       return children
     }
     const ui = { row: node, frame: node, col: node, box: node, field: node, segmented: node, keybind: node,
-      dragItem: node, dropZone: node, progressBar: node,
+      dragItem: node, dropZone: node, progressBar: node, slider: node,
       button: (props: Options) => {
         if (props.icon) assert.ok(props.text, "use a centered iconButton for icon-only actions")
         return node(props)
@@ -143,7 +143,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     module.exports({
       services: {
         Store: { Value: store, SessionValue: store },
-        App: { VisibilityChanged: signal, Route: () => location },
+        App: { Platform: "macos", VisibilityChanged: signal, Route: () => location },
         Commands: { Run(id: string) { hostCommands.push(id); return true } },
         Sessions: { Routed: () => location.kind === "session" ? routed : null,
           List: () => [routed, sessionRow], Get: (id: string) => id === sessionRow.id ? sessionRow : routed, SetOwner() {} },
@@ -251,6 +251,44 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
           },
           async RequestAsync(method: string, path: string, body: { text?: string }, options: { server: string; directory: string }) {
             assert.equal(options.server, "remote")
+            if (dialog === "replay") {
+              if (path === "/api/experimental/generate/text") {
+                assert.equal(method, "POST")
+                const { prompt } = body as { prompt: string }
+                assert.match(prompt, /Fix it.*app.ts.*after.*extra.ts/)
+                assert.doesNotMatch(prompt, /Hidden|Tests passed|Next task/)
+                return { ok: true, json: { data: { text: JSON.stringify({ overview: "A guided review", steps: [
+                  { id: 2, title: "Add helper", why: "Shared logic" }, { id: 1, title: "Update app", why: "Use helper" },
+                ] }) } } }
+              }
+              assert.equal(method, "GET")
+              assert.equal(options.directory, "/work")
+              const time = { created: 1000 }
+              if (path.includes("/diff?")) {
+                assert.ok(path.endsWith("from=msg_start&to=msg_start&context=3"))
+                return { ok: true, json: { data: [{ file: "app.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+net change" }] } }
+              }
+              if (path.endsWith(origin.id)) return { ok: true, json: { data: { ...origin, revert: { messageID: "undo" } } } }
+              if (path.endsWith("cursor=a%2Fb")) return { ok: true, json: { data: [
+                { type: "user", text: "Next task", time },
+                { type: "assistant", time, content: [{ type: "tool", time, name: "patch", state: { status: "completed",
+                  input: {}, metadata: { files: [{ file: "app.ts", additions: 2, deletions: 1, status: "modified",
+                    patch: "Index: /work/app.ts\n--- /work/app.ts\n+++ /work/app.ts\n@@ -42 +42 @@\n-after\n+const result = 1\n@@ -90,0 +91 @@\n+return result" }] } } }] },
+                { type: "user", id: "undo", text: "Undone", time },
+              ], cursor: {} } }
+              assert.ok(path.endsWith("/message?limit=32&order=asc"))
+              return { ok: true, json: { cursor: { next: "a/b" }, data: [
+                { type: "user", id: "msg_start", text: "Fix it", time },
+                { type: "assistant", time, content: [{ type: "reasoning", text: "Hidden" },
+                  { type: "tool", time, name: "shell", state: { status: "completed", input: { command: "ls" }, content: [] } },
+                  { type: "tool", time, name: "shell", state: { status: "error", input: { command: "bun run lint" }, error: { message: "Exit 1" } } },
+                  { type: "tool", time, name: "patch", state: { status: "completed",
+                    input: { patchText: "*** Update File: app.ts\n-before\n+after\n*** Add File: extra.ts\n+function helper() {}" }, content: [] } },
+                  { type: "text", text: "Testing helper" },
+                  { type: "tool", time, name: "shell", state: { status: "completed",
+                    input: { command: "bun test" }, content: [{ type: "text", text: "Tests passed" }] } }] },
+              ] } }
+            }
             if (path === "/api/location") {
               assert.equal(method, "GET")
               assert.equal(options.directory, "/work")
@@ -334,6 +372,68 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       return JSON.stringify(panels.get(id)!.render(view, { sessionId: s.id, active: true, width, height: 550, instance: tab }))
     }
     const drain = async () => { while (tasks.length) await tasks.shift()!() }
+    commands.get("replay")!.run()
+    const replay = () => {
+      controls.length = 0
+      return JSON.stringify(dialogs.get("replay")!.render(view))
+    }
+    assert.match(replay(), /Loading history/)
+    assert.equal(controls.find(c => c.key === "replay-header")!.pl, 78)
+    await drain()
+    const replayKey = async (keyName: string) => {
+      controls.find(c => c.key === "jello-replay")!.onKey({ keyName })
+      await drain()
+      return replay()
+    }
+    assert.equal(dialogs.get("replay")!.size, "fullscreen")
+    assert.match(replay(), /Prompt.*Fix it.*2 commands.*1 failed.*app.ts.*extra.ts.*Reply.*Testing helper.*1 command.*before.*after.*Edit 1 of 2/)
+    assert.doesNotMatch(replay(), /Hidden|Tests passed|bun test|bun run lint/)
+    assert.equal(controls.find(c => c.key === "edit-timeline")!.scrollToIndex, 2)
+    controls.find(c => c.label === "2 commands")!.onPress()
+    assert.match(replay(), /ls.*bun run lint.*Edit 1 of 2/)
+    assert.equal(controls.find(c => c.key === "edit-timeline")!.scrollToIndex, undefined)
+    assert.match(await replayKey("j"), /bun run lint.*Edit 2 of 2/)
+    assert.equal(controls.find(c => c.key === "edit-timeline")!.scrollToIndex, 5)
+    controls.find(c => c.label === "2 commands")!.onPress()
+    assert.doesNotMatch(replay(), /bun run lint/)
+    assert.match(await replayKey("k"), /Edit 1 of 2/)
+    assert.ok(!controls.some(c => c.text === "Play" || c.text === "Pause" || c.key === "replay-position"))
+    await controls.find(c => c.text === "Combined diff")!.onPress()
+    await drain()
+    assert.match(replay(), /net change/)
+    await controls.find(c => c.text === "Back to edits")!.onPress()
+    await drain()
+    replay()
+    assert.match(await replayKey("ArrowRight"), /function helper.*Edit 2 of 2/)
+    assert.ok(controls.some(c => c.parts?.length > 1 && c.parts[0].text === "function"))
+    assert.match(await replayKey("j"), /Next task.*const result.*Edit 3 of 3/)
+    assert.doesNotMatch(replay(), /Undone|Relative lines/)
+    assert.equal(controls.find(c => c.key === "edit-timeline")!.scrollToIndex, 7)
+    assert.match(await replayKey("l"), /Hunk 1\/2/)
+    assert.match(await replayKey("l"), /Hunk 2\/2/)
+    assert.match(await replayKey("h"), /Hunk 1\/2/)
+    assert.match(await replayKey("["), /Edit 1 of 3/)
+    assert.match(await replayKey("]"), /Edit 3 of 3/)
+    assert.match(await replayKey("g"), /Edit 1 of 3/)
+    const splitBefore = controls.find(c => c.label === "Unified / split (t)")!.pressed
+    assert.match(await replayKey("t"), /Edit 1 of 3/)
+    assert.equal(controls.find(c => c.label === "Unified / split (t)")!.pressed, !splitBefore)
+    const repeat = controls.find(c => c.key === "jello-replay")!
+    assert.ok(!repeat.keys.includes("Space"))
+    repeat.onKey({ keyName: "j" })
+    repeat.onKey({ keyName: "j" })
+    assert.equal(tasks.length, 1, "skip parsing intermediate edits")
+    await drain()
+    assert.match(replay(), /const result.*Edit 3 of 3/)
+    assert.match(await replayKey("g"), /Edit 1 of 3/)
+    confirm = true
+    await controls.find(c => c.text === "Explain changes")!.onPress()
+    confirm = false
+    confirmations = 0
+    assert.match(replay(), /Update app.*Use helper/)
+    assert.match(await replayKey("j"), /Add helper.*Shared logic/)
+    dialogs.get("replay")!.onDismiss()
+    dialog = ""
     assert.equal(panels.has("jj"), false)
     assert.equal(panels.get("jj-log")!.fallback, true)
     assert.deepEqual(["jj-log", "stack", "side-chats"].map(id => panels.get(id)!.description), ["", "", ""])

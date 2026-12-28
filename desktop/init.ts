@@ -1,5 +1,6 @@
 import { setupCards } from "./cards"
 import { setupSide } from "./side"
+import { setupReplay } from "./replay"
 import { setupMove } from "./move"
 import { setupJJ } from "./jj"
 import { setupDiff } from "./diff"
@@ -14,6 +15,7 @@ export = plugin.defineWindow(ctx => {
   const review = setupDiff(host)
   setupJJ(host, review.open)
   setupSide(host)
+  setupReplay(host)
   setupMove(host)
   setupCards(host, review)
   ctx.AddTheme(sonokai)
