@@ -28,6 +28,21 @@ export function palette(dark: boolean) {
 type Palette = ReturnType<typeof palette>
 type Child = UiNode | undefined | null | false
 
+export function workspaceProgress(view: View, title: string, directory?: string) {
+  const theme = palette(view.dark)
+  return ui.col({ key: "workspace-progress", ...instant, w: "full", h: "full", px: 16,
+    align: "center", justify: "center", gap: 14 }, [
+    ui.row({ w: 40, h: 40, radius: 12, fill: theme.selected, align: "center", justify: "center" }, [
+      ui.icon("branch", { size: 22, color: theme.accent }),
+    ]),
+    ui.col({ align: "center", gap: 4, w: "full" }, [
+      ui.text(title, { size: 14, weight: "semibold", wrap: true }),
+      directory && ui.text(directory, { size: 12, mono: true, color: "text-weak", truncate: true, help: directory }),
+    ]),
+    ui.progressBar({ w: 160, height: 3, indeterminate: true, label: title }),
+  ])
+}
+
 // Keep the toolbar and the right-aligned actions below it on the same columns.
 export const headerSpacing = { px: 10, gap: 5 }
 

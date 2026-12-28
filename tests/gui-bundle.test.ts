@@ -74,7 +74,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       return children
     }
     const ui = { row: node, frame: node, col: node, box: node, field: node, segmented: node, keybind: node,
-      dragItem: node, dropZone: node,
+      dragItem: node, dropZone: node, progressBar: node,
       button: (props: Options) => {
         if (props.icon) assert.ok(props.text, "use a centered iconButton for icon-only actions")
         return node(props)
@@ -1265,6 +1265,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     menuChoice = "Cleanup Workspace… · two"
     duringRemoval = () => {
       assert.match(log(), /Cleaning up JJ workspace/)
+      assert.ok(controls.some(c => c.indeterminate && c.label === "Cleaning up JJ workspace…"))
       assert.ok(!controls.some(c => c.onContextMenu))
     }
     for (selfCleanup of ["busy", "missing", "switched", "immediate", "delayed", "removed"]) {
@@ -1306,7 +1307,10 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
         ["workspaceInspect", "remote", "/work"], ["workspaceMove", "remote", "/work"], ["workspaceRemove", "remote", "/work"],
       ])
       assert.equal(successes.at(-1), "Removed workspace two")
-      if (selfCleanup === "delayed") assert.match(log(), /Moving session to \/work/)
+      if (selfCleanup === "delayed") {
+        assert.match(log(), /Moving session to main.*\/work/)
+        assert.ok(controls.some(c => c.indeterminate))
+      }
       routed = s
       assert.match(log(), /Restoring revision in JJ log/)
       await drain()

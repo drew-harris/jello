@@ -6,7 +6,7 @@ import { doublePress, instant, small, snapLayout, tool, toolSize } from "../cont
 import type { OpenDiff } from "../diff"
 import { cursorIndex, geometry, isRoot, logView, presets, rebaseProblem, relatives, short, subject, target } from "./model"
 import { confirmRebase, help, setupRevisionMenu, rowCommands, type ActionsFor } from "./commands"
-import { cap, fileRow, headerSpacing, hover, palette, previewPane, quick, revisionRow, rowHeight, strip } from "./view"
+import { cap, fileRow, headerSpacing, hover, palette, previewPane, quick, revisionRow, rowHeight, strip, workspaceProgress } from "./view"
 import { previews, type Preview } from "./preview"
 import { setupRevset } from "./revset"
 import { cleaning, cleanup, setupSessionCleanup } from "./workspaces"
@@ -153,7 +153,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       // Don't refresh or offer actions in the removed directory while the
       // native session.moved event is still travelling to this window.
       const stored = store.Get(s.id)
-      if (stored.restore?.from === s.directory) return hint(`Moving session to ${stored.directory}…`)
+      if (stored.restore?.from === s.directory) return workspaceProgress(view, "Moving session to main…", stored.directory)
       return renderLog(view, s, props.width, props.height)
     },
   })
@@ -161,7 +161,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const working = h.working(s)
       // A move event can arrive before removal. Don't load main's old graph
       // or expose actions on the disappearing workspace in the meantime.
-      if (working === cleaning) return hint(cleaning)
+      if (working === cleaning) return workspaceProgress(view, cleaning)
       if (local?.scope !== scope(s)) {
         local?.connection.Disconnect()
         local = create(s)
