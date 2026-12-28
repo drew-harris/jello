@@ -31,22 +31,29 @@ export = plugin.defineWindow(ctx => {
     id: "settings", title: "Jello", icon: "extensions",
     entries: Object.entries(labels).map(([id, title]) => ({ id, title })),
     render: view => view.Memo("settings", prefs.Version(), () => {
-      const setting = (id: keyof typeof labels) => {
+      const setting = (id: keyof typeof labels, description?: string) => {
         const checked = prefs.Get()[id] ?? (id === "suggestions")
-        return ui.settingsRow({ id, title: labels[id] }, ui.switch({
+        // Trim the native row's built-in padding equally while allowing wrapped text to grow.
+        return ui.settingsRow({ id, title: labels[id], description, my: -10 }, ui.switch({
           checked, onChange: () => prefs.Set({ ...prefs.Get(), [id]: !checked }),
         }))
       }
-      return ui.col({ w: "full", gap: 8, pad: 14 }, [
-        ui.text("Composer", { weight: "semibold" }),
-        setting("suggestions"),
-        ui.text("Uses an extra model request after a reply. Tab inserts the suggestion; Esc dismisses it.", { size: 12, color: "text-weak", wrap: true }),
-        ui.text("JJ review", { weight: "semibold", mt: 14 }),
-        setting("status"), setting("split"), setting("files"), setting("multi"), setting("wrap"),
-        ui.text("Side chat pills", { weight: "semibold", mt: 14 }),
-        setting("create"), setting("back"), setting("children"), setting("relay"),
-        ui.text("Use /side to start a chat and /sessions to browse the project.", { size: 12, color: "text-weak", wrap: true }),
-        setting("hide"),
+      const section = (title: string, rows: ui.Node[], note?: string) =>
+        ui.col({ w: "full", gap: 8 }, [
+          ui.text(title, { weight: "semibold" }),
+          ui.settingsList({ w: "full" }, rows),
+          note && ui.text(note, { size: 12, color: "text-weak", wrap: true }),
+        ])
+      return ui.col({ w: "full", gap: 20 }, [
+        section("Composer", [
+          setting("suggestions", "Uses an extra model request after each reply. Tab inserts the suggestion; Esc dismisses it."),
+        ]),
+        section("JJ review", [
+          setting("status"), setting("split"), setting("files"), setting("multi"), setting("wrap"),
+        ]),
+        section("Side chats", [
+          setting("create"), setting("back"), setting("children"), setting("relay"), setting("hide"),
+        ], "Use /side to start a chat and /sessions to browse the project."),
       ])
     }),
   })
