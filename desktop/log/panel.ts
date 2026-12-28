@@ -9,9 +9,10 @@ import { confirmRebase, help, openMenu, rowCommands, type ActionsFor } from "./c
 import { cap, fileRow, headerSpacing, hover, palette, previewPane, quick, revisionRow, rowHeight, strip } from "./view"
 import { previews, type Preview } from "./preview"
 import { setupRevset } from "./revset"
+import { cleanup } from "./workspaces"
 
 const start = { directory: "", revset: "", recent: [] as string[], selected: "", preview: true, below: false, ratio: .47, limit: 100 }
-type State = typeof start
+type State = typeof start & { restore?: { from: string; commitID: string } }
 type Local = {
   sessionId?: string
   scope: string
@@ -28,7 +29,7 @@ type Local = {
 export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit: (s: Location) => void) {
   const { ctx } = h
   const { Sessions, Store, Layout, Toast, System, Dialog, Composer, App, Servers, Windows, Commands } = ctx.services
-  const store = Store.SessionValue("log", start)
+  const store = Store.SessionValue<State>("log", start)
   const preview = previews(h)
   const revsetPicker = setupRevset(h)
   const changed = ctx.CreateSignal()
@@ -98,7 +99,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
   ctx.AddCommand({ ...command, id: "jj.log", bind: "mod+shift+j", editable: true, slash: { name: "jjui" } })
   for (const name of ["jj", "tree"])
     ctx.AddCommand({ ...command, id: `jj.log.${name}`, hidden: true, slash: { name } })
-  const get = (s: Location) => {
+  const get = (s: Location): State => {
     if (!s.id) return homeState
     const stored = store.Get(s.id)
     return stored.directory === s.directory ? { ...start, ...stored } : { ...start, directory: s.directory }
@@ -143,6 +144,10 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
     render(view, props) {
       const s = Sessions.Routed()
       if (!s || !props.active || s.id !== props.sessionId) return
+      // Don't refresh or offer actions in the removed directory while the
+      // native session.moved event is still travelling to this window.
+      const stored = store.Get(s.id)
+      if (stored.restore?.from === s.directory) return hint(`Moving session to ${stored.directory}…`)
       return renderLog(view, s, props.width, props.height)
     },
   })
@@ -162,13 +167,35 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         const previewChanged = patch.preview !== undefined && patch.preview !== saved.preview
         if (previewChanged || browsingFiles !== (tab.file !== undefined)) snapLayout(Layout)
         if (Object.keys(patch).length) {
-          if (s.id) store.Set(s.id, { ...get(s), ...patch })
-          else homeState = { ...homeState, ...patch }
+          if (s.id) {
+            const next = { ...get(s), ...patch }
+            if (patch.selected !== undefined || patch.revset !== undefined) delete next.restore
+            store.Set(s.id, next)
+          } else homeState = { ...homeState, ...patch }
         }
         changed.Fire()
       }
       const { revset, limit } = saved
-      const history = h.read<TreeHistory>(s, keyFor(revset), () => h.jj(s, "log", { limit, revset }), 15)
+      const history = h.read<TreeHistory>(s, keyFor(revset), async () => {
+        const result = await h.jj<TreeHistory>(s, "log", { limit, revset })
+        // A surviving change may be outside main's first page. If necessary,
+        // reveal it beside @ without scanning history or reviving a hidden commit.
+        if (!s.id || !saved.restore) return result
+        const next = get(s)
+        const { commitID } = saved.restore
+        if (next.restore?.commitID !== commitID || next.revset !== revset) return result
+        const found = result.commits.find(c => c.commitID === commitID || graphRowID(c) === saved.selected)
+        if (found || revset) {
+          delete next.restore
+          next.selected = found ? graphRowID(found) : ""
+          if (!found) next.revset = ""
+        } else {
+          next.revset = `@ | (present(commit_id(${commitID})) & ::visible_heads())`
+          h.drop(s, keyFor(next.revset))
+        }
+        store.Set(s.id, next)
+        return result
+      }, 15)
       const data = history.data
       const query = tab.search ? tab.filter.Text().trim() : ""
       if (data && (tab.graph?.data !== data || tab.graph.query !== query))
@@ -208,7 +235,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       const scrollActions = displayed.doc?.scrollActions(view.reducedMotion) ?? []
       if (!held) tab.lastPreview = ordinary && patch.doc ? { row: active, key: patch.key } : undefined
       const version = JSON.stringify([tab.scope, store.Version(), changed.Version(), history.version, history.pending,
-        history.error, preview.version(), tab.filter.Version(), working, view.dark, width, height, splitKey, patch.key, patch.pending])
+        history.error, preview.version(), tab.filter.Version(), working, s.id && s.busy, view.dark, width, height, splitKey, patch.key, patch.pending])
 
       const copy = (value: string) => { System.CopyText(value); Toast.Success("Copied to clipboard") }
       const refresh = () => { history.refresh(); if (patch.error) preview.retry(patch.key) }
@@ -330,6 +357,13 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
       })
       const commandsFor = (row: TreeCommit) => rowCommands(h, s, row, actions, {
         canonical: data?.canonical,
+        cleanup: (root, name) => cleanup(h, s, root, name, row.commitID, data?.canonical, main => {
+          // The old revset can refer to the removed workspace. Restore the
+          // actual row, even when it was implicitly selected as the old @.
+          store.Set(main.id, { ...saved, directory: main.directory, revset: "", selected: graphRowID(row),
+            restore: { from: root, commitID: row.commitID } })
+          h.drop(main, keyFor(""))
+        }),
         pinned: pin?.commitID === row.commitID, compare: !!pin && pin.commitID !== row.commitID, rebasing: !!source,
         files: () => files(row), diff: () => diff(row, file?.path), pin: () => mark(row), rebase: () => startRebase(row),
         commit: () => commit(s), copy,

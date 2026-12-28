@@ -26,6 +26,9 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     const signal = { Version: () => 0, Connect: () => ({ Disconnect() {} }), Fire() {} }
     const delayed = new Map<() => Promise<void>, number>()
     const s = { id: "ses_parent", serverId: "remote", directory: "/work", projectId: "p", busy: false, parentId: "" }
+    let routed = s
+    let selfCleanup = ""
+    let coldMain = false
     type Options = Record<string, any>
     const openedFiles: string[][] = []
     const view = { reducedMotion: false, Memo: (_key: string, _version: string, f: () => unknown) => f() }
@@ -136,7 +139,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
         Store: { Value: store, SessionValue: store },
         App: { VisibilityChanged: signal, Route: () => location },
         Commands: { Run(id: string) { hostCommands.push(id); return true } },
-        Sessions: { Routed: () => location.kind === "session" ? s : null, Get: () => s, SetOwner() {} },
+        Sessions: { Routed: () => location.kind === "session" ? routed : null, Get: () => routed, SetOwner() {} },
         Menu: { async OpenAsync({ items }: Options) {
           menuItems = items
           return items.find((item: Options) => item.title === menuChoice)?.id
@@ -164,7 +167,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
         Server: {
           Connected: signal, OnEvent: () => signal,
           async RpcAsync(id: string, method: string, input: Record<string, string>, options: { server: string; directory: string }) {
-            assert.equal(options.directory, "/work")
+            const expected = selfCleanup && method.startsWith("log") ? routed.directory : "/work"
+            assert.equal(options.directory, expected)
             if (method === "link") {
               assert.equal(input.child, child.id)
               assert.equal(input.boundary, "msg_inherited")
@@ -183,17 +187,24 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
               assert.equal(input.path, "src/main.ts")
               return { ok: true, json: { output: { patch: mainHeader + first + last, head: revision.commitID, commitID: revision.commitID } } }
             }
-            assert.equal(input.directory, "/work")
+            assert.equal(input.directory, expected)
             if (["describe", "newChange", "edit", "setBookmark", "squashBelow", "commit", "abandon", "gitPush"].includes(method)) {
               changes.push({ method, ...input, server: options.server })
               return { ok: true, json: { output: {} } }
             }
             if (method.startsWith("workspace")) {
+              if (coldMain && method === "workspaceInspect") {
+                coldMain = false
+                return { ok: false, status: 400, json: { _tag: "RpcError", type: "rpc.unavailable" } }
+              }
               workspaceCalls.push({ method, ...input, server: options.server })
+              if (selfCleanup && method === "workspaceMove" && selfCleanup !== "delayed")
+                routed = selfCleanup === "switched" ? { ...s, id: "ses_unrelated" } : s
               const output = {
                 workspaceCreate: { directory: "/new" },
                 workspaceOpen: { directory: input.root },
-                workspaceInspect: { token: "before", main: "/work", chats: [{ id: "ses_old", title: "Old", archived: true }] },
+                workspaceInspect: { token: "before", main: "/work", chats: selfCleanup && selfCleanup !== "missing"
+                  ? [{ id: s.id, title: "This session", archived: false }] : [{ id: "ses_old", title: "Old", archived: true }] },
                 workspaceMove: { token: "moved" }, workspaceRemove: { removed: true },
               }[method]
               return { ok: true, json: { output } }
@@ -204,10 +215,17 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
               logCalls.push({ method, ...input })
               if (method === "logPreview" && pause) await pause
             }
+            const commits = !selfCleanup ? logRows : logRows.flatMap((row, i) => {
+              const linked = expected === "/two"
+              if (!linked && i === 1 && (selfCleanup === "removed" || selfCleanup === "delayed" && !input.revset)) return []
+              return [{ ...row, current: linked ? i === 1 : i === 0,
+                workspaceNames: i === 0 ? ["default"] : linked ? row.workspaceNames : [],
+                workspaceRoots: i === 0 ? ["/work"] : linked ? row.workspaceRoots : [] }]
+            })
             const output = {
               bookmarks: ["main", "feature"], changedFiles: [{ path: "one.ts", status: "modified" }],
               squashDetails: { sourceDescription: logRows[0].description, parents: [logRows[1]] },
-              log: { commits: logRows, hasMore: false }, logPreview: { patch }, logRebase: { rebased: true },
+              log: { commits, canonical: "/work", hasMore: false }, logPreview: { patch }, logRebase: { rebased: true },
               overview: { text: "Working copy", revisions: [revision, { ...revision, current: false, depth: 1, immutable: true }],
                 lines: { modified: 7, added: 3, deleted: 0 } },
               stack: { changes: [{ ...logRows[0], bookmarks: [], added: 3, removed: 1 }],
@@ -1182,6 +1200,61 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.equal(draftTabs.at(-1)!.active, false)
     assert.equal(location.directory, "/work")
     assert.equal(composerText, "Keep my draft")
+
+    // The move event can reach the window before or after workspaceRemove.
+    location = { kind: "session", server: s.serverId, directory: "/two" }
+    menuChoice = "Cleanup Workspace… · two"
+    for (selfCleanup of ["busy", "missing", "switched", "immediate", "delayed", "removed"]) {
+      routed = { ...s, directory: "/two", busy: selfCleanup === "busy" }
+      coldMain = selfCleanup === "immediate"
+      const before = workspaceCalls.length
+      focusLog()
+      log()
+      await drain()
+      log()
+      assert.equal(controls.find(c => c.key?.startsWith("log-rows:"))!.scrollToIndex, 1)
+      await controls.find(c => c.onContextMenu)!.onContextMenu({ x: 1, y: 2 })
+      assert.ok(!menuItems.some(c => c.title === "Cleanup Workspace… · default"))
+      log()
+      await controls.filter(c => c.onContextMenu)[1].onContextMenu({ x: 1, y: 2 })
+      if (selfCleanup === "busy") {
+        assert.equal(menuItems.find(c => c.title === menuChoice)?.enabled, false)
+        assert.equal(workspaceCalls.length, before)
+        continue
+      }
+      assert.ok(menuItems.some(c => c.title === menuChoice && c.enabled))
+      if (selfCleanup === "missing") {
+        assert.deepEqual(workspaceCalls.slice(before).map(c => c.method), ["workspaceInspect"])
+        assert.match(errors.pop()!, /verify this session/)
+        continue
+      }
+      assert.match(cleanupBody, /This session will move to \/work/)
+      if (selfCleanup === "switched") {
+        assert.deepEqual(workspaceCalls.slice(before).map(c => c.method), ["workspaceInspect", "workspaceMove"])
+        assert.match(errors.pop()!, /Sessions moved to main.*Location changed/)
+        routed = s
+        log()
+        await drain()
+        continue
+      }
+      assert.deepEqual(workspaceCalls.slice(before).map(c => [c.method, c.server, c.directory]), [
+        ["workspaceInspect", "remote", "/work"], ["workspaceMove", "remote", "/work"], ["workspaceRemove", "remote", "/work"],
+      ])
+      assert.equal(successes.at(-1), "Removed workspace two")
+      if (selfCleanup === "delayed") assert.match(log(), /Moving session to \/work/)
+      routed = s
+      log()
+      await drain()
+      log()
+      if (selfCleanup !== "immediate") {
+        await drain()
+        log()
+        assert.ok(logCalls.at(-1)?.revset.includes(`commit_id(${logRows[1].commitID})`))
+      }
+      await key("shift+y")
+      assert.equal(copied.at(-1), logRows[selfCleanup === "removed" ? 0 : 1].commitID)
+      assert.deepEqual(errors, [])
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

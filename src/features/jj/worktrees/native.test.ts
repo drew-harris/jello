@@ -112,8 +112,22 @@ test("native OpenCode create/refresh/remove uses Jello's JJ strategy", {
     const draft = await rpc("workspaceCreate", { commitID: revision.commitID })
     const listed = await api("get", `/api/worktree?projectID=${projectID}`)
     assert.equal(listed.find((w: { directory: string }) => w.directory === draft.directory)?.strategy, "jello.jj")
-    const copy = (await rpc("log", { limit: 10, revset: "working_copies()" })).commits
-      .find((c: { workspaceRoots: string[] }) => c.workspaceRoots.includes(draft.directory))
+    // Start from the linked checkout's own log, as in a routed session.
+    await writeFile(join(draft.directory, "example.txt"), "snapshotted workspace edit\n")
+    const open = (await api("post", "/api/session", { title: "Open", location: draft })).data.id
+    // A new location can answer HTTP before its plugins have activated.
+    for (let i = 0; i < 30; i++) {
+      const plugins = await api("get", "/api/plugin", undefined, draft.directory)
+      if (plugins.data.length) break
+      await delay(100)
+    }
+    const linked = (await api("post", "/api/rpc/jello.jj.status/log",
+      { input: { directory: draft.directory, limit: 1, revset: "@" } }, draft.directory)).output
+    assert.equal(linked.canonical, root)
+    const copy = linked.commits[0]
+    assert.equal(copy.current, true)
+    assert.equal(copy.empty, false)
+    assert.deepEqual(copy.workspaceRoots, [draft.directory])
     assert.deepEqual(copy.parents, [revision.commitID])
     const target = { name: copy.workspaceNames[0], root: draft.directory, commitID: copy.commitID }
     assert.deepEqual(await rpc("workspaceOpen", target), draft)
@@ -121,7 +135,6 @@ test("native OpenCode create/refresh/remove uses Jello's JJ strategy", {
     await assert.rejects(rpc("workspaceOpen", { ...target, commitID: revision.commitID }), /Workspace changed/)
     const archived = (await api("post", "/api/session", { title: "Archived", location: draft })).data.id
     await api("patch", `/api/session/${archived}`, { archived: true })
-    const open = (await api("post", "/api/session", { title: "Open", location: draft })).data.id
     const child = (await api("post", "/api/session", { title: "Child", parentID: open, location: draft })).data.id
     const review = await rpc("workspaceInspect", target)
     assert.equal(review.main, root)
@@ -146,6 +159,13 @@ test("native OpenCode create/refresh/remove uses Jello's JJ strategy", {
     }
     await rpc("workspaceRemove", moved)
     await assert.rejects(access(draft.directory))
+    const notices = await api("get", `/api/session/${open}/message?type=location-switched`)
+    assert.equal(notices.data.length, 1)
+    assert.equal(notices.data[0].type, "location-switched")
+    assert.equal(notices.data[0].location.directory, root)
+    const restored = await rpc("log", { limit: 2, revset: `@ | (present(commit_id(${copy.commitID})) & ::visible_heads())` })
+    assert.equal(restored.commits.find((c: { current: boolean }) => c.current).commitID, working.commitID)
+    assert.ok(restored.commits.some((c: { commitID: string }) => c.commitID === copy.commitID))
     assert.ok(!(await api("get", `/api/worktree?projectID=${projectID}`)).some((w: { directory: string }) => w.directory === draft.directory))
     for (const strategy of ["git", "jello.jj"]) {
       const marker = join(root, ".jj")

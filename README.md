@@ -191,9 +191,11 @@ the current draft. **from HEAD** selects a base branch for a new worktree.
 
 Workspace labels end in `@`. Hover for full names and paths, or search by
 either. Right-click a revision and choose **Open workspace draft** to open
-an existing workspace in a separate tab. Choose **Cleanup Workspace…** for the
-specific linked workspace. [Review the cleanup safeguards](docs/jj-worktrees.md#cleanup-from-jj-log)
-before confirming: linked chats move to main and ignored files can be lost.
+an existing workspace in a separate tab. **Cleanup Workspace…** works from
+inside an idle session in that workspace. Linked chats move to main and get a
+directory-change notice. JJ Log keeps the revision selected if it survives.
+[Review the cleanup safeguards](docs/jj-worktrees.md#cleanup-from-jj-log)
+before confirming: removing a workspace can permanently delete ignored files.
 
 | Keys | Action |
 | --- | --- |

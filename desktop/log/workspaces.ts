@@ -80,33 +80,61 @@ async function idle(h: Host, s: Location, root: string, review: Review) {
   }
 }
 
-export async function cleanup(h: Host, s: Location, root: string, name: string, commitID: string) {
+export async function cleanup(h: Host, s: Location, root: string, name: string, commitID: string,
+  canonical: string | undefined, onMoved: (main: Session) => void) {
   const { Dialog, Toast } = h.ctx.services
   const current = () => h.current(s) && (s.id !== undefined || Dialog.IsOpen("jj-log-home"))
-  let review!: Review
+  // Cleanup tickets belong to one location's plugin instance. Keep all three
+  // RPCs on main when the source checkout itself is about to disappear.
+  const moving = s.id && root === s.directory && canonical && canonical !== root
+    ? { ...s, directory: canonical } : undefined
+  if (root === s.directory && !moving) return
+  const host = moving ?? s
+  let review: Review | undefined
   if (!await h.act(s, "Checking workspace and sessions…", async () => {
-    review = await h.jj<Review>(s, "workspaceInspect", { root, name, commitID })
+    // A cold main checkout can answer before its plugins have activated.
+    // Only retry unavailable inspection, never a move or removal.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        review = await h.jj<Review>(host, "workspaceInspect", { root, name, commitID })
+        break
+      } catch (e) {
+        if (!moving || (e as { type?: string })?.type !== "rpc.unavailable" || attempt >= 4) throw e
+        await task.wait(.2 * 2 ** attempt)
+        if (!current()) return
+      }
+    }
+    if (moving && (review.main !== moving.directory || !review.chats.some(c => c.id === moving.id)))
+      throw new Error("Could not verify this session and its main checkout. Refresh JJ Log.")
     await idle(h, s, root, review)
-  }) || !current()) return
+  }) || !review || !current()) return
   const chats = review.chats.map(c => `• ${c.title.replace(/\s+/g, " ")}${c.archived ? " (archived)" : ""} · ${c.id}`)
   if (!await Dialog.ConfirmAsync({
     title: `Clean up workspace ${name}?`, destructive: true, confirmLabel: "Clean up workspace",
     body: `${root}\nRevision ${commitID.slice(0, 12)}\n\n` +
-      "JJ keeps the snapshotted change. Removing this directory permanently deletes ignored files. " +
+      (moving ? `This session will move to ${review.main} before the workspace is removed.\n\n` : "") +
+      "JJ may discard an empty, undescribed change. Removing this directory permanently deletes ignored files. " +
       "If cleanup stops, sessions already moved stay in main.\n\n" +
       (chats.length ? `Move ${chats.length} session${chats.length === 1 ? "" : "s"} to ${review.main}:\n${chats.join("\n")}` : "No linked sessions."),
   }) || !current()) return
+  const confirmed = review
   const ok = await h.act(s, "Cleaning up JJ workspace…", async () => {
-    await idle(h, s, root, review)
+    await idle(h, s, root, confirmed)
     if (!current()) throw new Error("Location changed. Review the workspace again.")
-    const moved = await h.jj<{ token: string }>(s, "workspaceMove", { token: review.token })
+    const moved = await h.jj<{ token: string }>(host, "workspaceMove", { token: confirmed.token })
     try {
-      await idle(h, s, root, review)
-      if (!current()) throw new Error("Location changed. Review the workspace again.")
-      await h.jj(s, "workspaceRemove", { token: moved.token })
+      await idle(h, s, root, confirmed)
+      // The server verified the move. Desktop may still be applying its event.
+      if (!current() && !(moving && h.current(moving))) throw new Error("Location changed. Review the workspace again.")
+      await h.jj(host, "workspaceRemove", { token: moved.token })
     } catch (e) {
-      throw new Error(`${review.chats.length ? "Sessions moved to main. " : ""}${message(e)}`)
+      throw new Error(`${confirmed.chats.length ? "Sessions moved to main. " : ""}${message(e)}`)
+    } finally {
+      if (moving) {
+        onMoved(moving)
+        h.invalidate(moving)
+      }
     }
   })
-  if (ok) Toast.Success(`Removed workspace ${name}`)
+  if (ok) Toast.Success(`Removed workspace ${name}`, moving && `Session moved to ${moving.directory}`)
 }

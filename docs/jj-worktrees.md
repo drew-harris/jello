@@ -111,14 +111,21 @@ verifies its parent against the full selected commit ID before opening a new
 draft. The original draft stays open. Jello copies plain text when it can
 verify the new, empty composer. Attachments and quotes stay in the original.
 
-From another checkout, right-click the revision and choose **Cleanup Workspace…**
-for the desired workspace. Check the directory, commit and list of sessions,
-including archived sessions. **Ignored files in a colocated workspace are
-permanently deleted.** Move anything valuable elsewhere first. JJ keeps the
-snapshotted change. A changed snapshot requires another review.
+Right-click the revision and choose **Cleanup Workspace…** for the desired
+workspace. You can do this from an idle session in the workspace itself.
+Check the directory, commit and list of sessions, including archived sessions.
+**Ignored files in a colocated workspace are permanently deleted.** Move
+anything valuable elsewhere first. A changed snapshot requires another review.
+
+When cleaning up the current workspace, Jello runs cleanup from the main
+checkout. OpenCode moves the same session to main and records the directory
+change in the conversation. JJ Log reopens main’s default log and selects the
+same revision. If the revision falls outside the loaded rows, the log shows
+it alongside `@`. If JJ discarded it, selection falls back to main’s working
+copy. Selecting a revision leaves main’s working copy unchanged.
 
 Cleanup checks the registered JJ name, checkout and store, verifies the
-Git worktree and index when colocated, and refuses main, current, nested,
+Git worktree and index when colocated, and refuses main, nested,
 conflicted, sparse or otherwise unverifiable targets. Non-colocated cleanup
 requires every file to be in the JJ snapshot. Close drafts and terminals and
 finish jobs, shells and queued work first. Desktop checks activity through the
@@ -197,7 +204,8 @@ The opt-in native test uses isolated repositories/configuration/data directories
 the installed OpenCode CLI and no model calls. It verifies Jello loading, native
 create/discovery/refresh/ownership/removal, a real Jello status RPC in the new
 workspace, JJ Log creation at a non-default revision, cleanup with open, child
-and archived sessions, JJ → Git → JJ on one running server, and the non-colocated
+and archived sessions, the directory-change notice, preservation of a workspace
+edit, JJ → Git → JJ on one running server, and the non-colocated
 project-grouping limitation. Tested with JJ 0.47.1 and OpenCode 2.6.7;
 desktop UI interactions and genuinely huge/remote repos
 still need hands-on validation.

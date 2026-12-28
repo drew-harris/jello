@@ -2,7 +2,7 @@ import type { createChangeActions } from "../../src/features/jj/tree/actions"
 import type { TreeCommit } from "../../src/features/jj/tree/model"
 import type { Host, Location } from "../host"
 import { isRoot, short, subject, workspaces } from "./model"
-import { cleanup, draft } from "./workspaces"
+import { draft } from "./workspaces"
 import { logActive } from "./dialog"
 
 export type ActionsFor = (s: Location, commits: TreeCommit[], checkout: () => void) => ReturnType<typeof createChangeActions>
@@ -21,6 +21,7 @@ type Command = {
 export function rowCommands(h: Host, session: Location, row: TreeCommit, actions: ReturnType<typeof createChangeActions>, opts: {
   pinned: boolean; compare: boolean; rebasing: boolean
   canonical?: string
+  cleanup(root: string, name: string): Promise<void>
   diff(): void; files(): void; pin(): void; rebase(): void; commit(): void; copy(text: string): void
 }): Command[] {
   const unavailable = isRoot(row) && !opts.compare ? "The root has no patch." : undefined
@@ -41,9 +42,11 @@ export function rowCommands(h: Host, session: Location, row: TreeCommit, actions
     if (!root) continue
     commands.push({ title: `Open workspace draft · ${label}`, icon: "branch", disabled: busy,
       run: () => draft(h, session, { root, name, commitID: row.commitID }) })
-    if (root === session.directory || root === opts.canonical) continue
-    commands.push({ title: `Cleanup Workspace… · ${label}`, icon: "close", danger: true, disabled: busy,
-      run: () => cleanup(h, session, root, name, row.commitID) })
+    const current = root === session.directory
+    if (root === opts.canonical || (current && (!session.id || !opts.canonical))) continue
+    commands.push({ title: `Cleanup Workspace… · ${label}`, icon: "close", danger: true,
+      disabled: busy || (current && session.id && session.busy ? "Wait for this session to finish." : undefined),
+      run: () => opts.cleanup(root, name) })
   }
   commands.push({ title: "Rebase onto…", key: "r", icon: "fork", run: opts.rebase,
     disabled: busy || (row.immutable || isRoot(row) ? "An immutable change cannot be moved." : undefined) })

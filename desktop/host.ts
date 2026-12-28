@@ -17,7 +17,7 @@ export function result(response: ServerResponse) {
   if (response.ok) return response.json
   const data = response.json
   throw Object.assign(new Error(data?.message || response.error || response.text || `HTTP ${response.status}`),
-    { kind: data?.kind, _tag: data?._tag })
+    { kind: data?.kind, _tag: data?._tag, type: data?.type })
 }
 
 export interface Read<T> {
@@ -153,10 +153,14 @@ export function createHost(ctx: WindowContext) {
   const visit = (s: Session, sessionId: string) => Tabs.Open({ server: s.serverId, sessionId, focus: current(s) })
   const pending = new Map<string, string>()
   const busy = ctx.CreateSignal()
-  function working(s: Location) { busy.Version(); return pending.get(scope(s)) }
+  // A session move can reach Desktop before the operation that initiated it
+  // finishes. Keep the same session busy across both directories.
+  const operationKey = (s: Location) => s.id ? JSON.stringify([s.serverId, s.id]) : scope(s)
+  function working(s: Location) { busy.Version(); return pending.get(operationKey(s)) }
   async function act(s: Location, title: string, action: () => Promise<void>, prefix = "jj") {
     if (!current(s) || working(s)) return false
-    pending.set(scope(s), title)
+    const key = operationKey(s)
+    pending.set(key, title)
     busy.Fire()
     const toast = Toast.Show({ variant: "loading", title, persistent: true })
     try {
@@ -167,7 +171,7 @@ export function createHost(ctx: WindowContext) {
       return false
     } finally {
       toast.Dismiss()
-      pending.delete(scope(s))
+      pending.delete(key)
       busy.Fire()
       invalidate(s, prefix)
     }
