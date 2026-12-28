@@ -65,6 +65,9 @@ export function rowCommands(h: Host, session: Location, row: TreeCommit, actions
 // Menu.OpenAsync renders keycaps only. Give the popup its own focused key
 // handler so clicks and shortcuts both target the row that opened it.
 export function setupRevisionMenu(h: Host) {
+  const hiddenOnRightClick = new Set([
+    "Open diff", "Changed files", "Pin as comparison base", "New change", "Edit", "Describe", "Set bookmark",
+  ])
   const { Popover, Layout, Windows } = h.ctx.services
   const id = "log-revision-actions"
   const changed = h.ctx.CreateSignal()
@@ -117,7 +120,8 @@ export function setupRevisionMenu(h: Host) {
     ])
   } })
   return (session: Location, commands: Command[], event?: UiEvent) => {
-    menu = { session, commands, cursor: -1 }
+    const items = event ? commands.filter(c => !hiddenOnRightClick.has(c.title)) : commands
+    menu = { session, commands: items, cursor: -1 }
     changed.Fire()
     Popover.Open({ id, triggerKey: "jello-log", ...(event ? { x: event.x, y: event.y } : { anchorKey: "log-actions" }) })
     task.defer(() => { if (Popover.IsOpen(id)) Layout.Focus(id) })
