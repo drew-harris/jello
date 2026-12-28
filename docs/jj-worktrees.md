@@ -141,6 +141,38 @@ move fails, inspect the session locations before retrying. Completed moves
 stay in main and the checkout remains. Avoid concurrent writers: other clients
 and processes can still start work between checks.
 
+### Workspace teardown
+
+To stop project services during **Cleanup Workspace…**, create `.jello.json`
+in the main checkout on the OpenCode server:
+
+```json
+{
+  "workspace": {
+    "teardown": "docker compose down"
+  }
+}
+```
+
+Both the JJ Log and session menus show the command for confirmation. Jello
+runs it once per cleanup attempt in the linked workspace, before moving any
+sessions. Review any scripts it calls: relative paths resolve in that workspace.
+Use a command that can safely run again if a later check stops cleanup.
+Native worktree removal and direct JJ commands bypass this menu hook.
+
+The shell (`/bin/sh` on Unix, `cmd.exe` on Windows) inherits the server
+environment plus `JELLO_WORKSPACE_ROOT`, `JELLO_WORKSPACE_NAME`,
+`JELLO_MAIN_ROOT` and `JELLO_WORKSPACE_COMMIT` (the reviewed commit ID).
+For example, to call a script from main on Unix, use
+`"teardown": "\"$JELLO_MAIN_ROOT/scripts/down\" \"$JELLO_WORKSPACE_NAME\""`.
+
+If the file or setting is absent, cleanup proceeds as usual. Invalid config,
+a changed command, nonzero exit, timeout or excessive output stops cleanup.
+The command uses `jjWorktrees.writeTimeoutMs` (capped at two minutes) and
+`jjWorktrees.maxOutputBytes`.
+Jello rechecks activity and checkout state after teardown. It cannot undo
+side effects of a command that ran before cleanup stopped.
+
 ## Removal and recovery
 
 Jello removes through `jj workspace remove`, never recursive filesystem deletion,

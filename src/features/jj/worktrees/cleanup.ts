@@ -7,11 +7,13 @@ import { checkCheckout, snapshot } from "./checkout.ts"
 import { worktreeOptions } from "./options.ts"
 import { contains, jjRepository, missing } from "./repository.ts"
 import { visibleCommit, workspaceTools } from "./strategy.ts"
+import { readTeardown, runTeardown } from "./teardown.ts"
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>
 type Target = { root: string; name: string; commitID: string }
 type Chat = { id: string; title: string; archived: boolean }
-type Review = { target: Target; stamp: string; main: string; store: string; chats: Chat[] }
+type Review = { target: Target; stamp: string; main: string; store: string; chats: Chat[]; teardown?: string }
+type Phase = "teardown" | "move" | "remove"
 
 function chat(session: Session): Chat {
   const title = session.title || "Untitled session"
@@ -59,14 +61,14 @@ export function workspaceActions(ctx: Plugin.Context) {
   let manager: ReturnType<typeof workspaceTools> | undefined
   // Never accept a client-supplied session set, main directory or force flag.
   // Desktop checks activity via the service between these single-use steps.
-  const tickets = new Map<string, { review: Review; phase: "move" | "remove"; expires: number }>()
-  function issue(review: Review, phase: "move" | "remove") {
+  const tickets = new Map<string, { review: Review; phase: Phase; expires: number }>()
+  function issue(review: Review, phase: Phase) {
     const token = randomUUID()
     if (tickets.size >= 32) tickets.delete(tickets.keys().next().value!)
     tickets.set(token, { review, phase, expires: Date.now() + 300_000 })
     return token
   }
-  function consume(token: string, phase: "move" | "remove") {
+  function consume(token: string, phase: Phase) {
     const ticket = tickets.get(token)
     tickets.delete(token)
     if (ticket?.phase !== phase || ticket.expires < Date.now()) throw new Error("Cleanup expired. Review the workspace again.")
@@ -82,7 +84,7 @@ export function workspaceActions(ctx: Plugin.Context) {
       throw new Error("OpenCode could not verify the main JJ checkout or request location.")
     return { repo, tools, options, projectID: id }
   }
-  async function check(directory: string, target: Target, signal: AbortSignal, phase: "inspect" | "move" | "remove", previous?: Review) {
+  async function check(directory: string, target: Target, signal: AbortSignal, phase: "inspect" | Phase, previous?: Review) {
     validateCommitID(target.commitID)
     const { repo, tools, options } = await source(directory, signal)
     if (contains(target.root, repo.root)) throw new Error("Cannot clean up the current workspace. Open JJ Log from main.")
@@ -92,11 +94,14 @@ export function workspaceActions(ctx: Plugin.Context) {
         throw new Error("Workspace changed. Refresh JJ Log and review it again.")
       // Avoid even a working-copy snapshot while a linked session is busy.
       const chats = await inventory(ctx, tree.root, signal)
-      if (previous && JSON.stringify(chats) !== JSON.stringify(phase === "move" ? previous.chats : []))
+      if (previous && JSON.stringify(chats) !== JSON.stringify(phase === "remove" ? [] : previous.chats))
         throw new Error("Workspace sessions changed. Review cleanup again.")
       const stamp = await checkCheckout(tree.root, tree.canonical, target.commitID, target.name, options, tools, signal)
       if (previous && stamp !== previous.stamp) throw new Error("Workspace identity changed. Review cleanup again.")
-      const review = { target, main: tree.canonical, store: tree.store, stamp, chats }
+      const teardown = await readTeardown(tree.canonical)
+      if (previous && previous.teardown !== teardown) throw new Error("Workspace teardown changed. Review cleanup again.")
+      const review = { target, main: tree.canonical, store: tree.store, stamp, chats, teardown }
+      if (phase === "teardown" && teardown) await runTeardown(teardown, tree.canonical, target, options, signal)
       async function verify(expected: Chat, path: string) {
         const s = await ctx.session.get({ sessionID: expected.id }, { signal })
         if (s.location.directory !== path || JSON.stringify(chat(s)) !== JSON.stringify(expected))
@@ -155,7 +160,13 @@ export function workspaceActions(ctx: Plugin.Context) {
     },
     async inspect(directory: string, target: Target, signal: AbortSignal) {
       const review = await check(directory, target, signal, "inspect")
-      return { token: issue(review, "move"), main: review.main, chats: review.chats }
+      const { main, chats, teardown } = review
+      return { token: issue(review, teardown ? "teardown" : "move"), main, chats, ...(teardown && { teardown }) }
+    },
+    async teardown(directory: string, token: string, signal: AbortSignal) {
+      const review = consume(token, "teardown")
+      await check(directory, review.target, signal, "teardown", review)
+      return { token: issue(review, "move") }
     },
     async move(directory: string, token: string, signal: AbortSignal) {
       const review = consume(token, "move")

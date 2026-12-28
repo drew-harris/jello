@@ -1,6 +1,6 @@
 import { message, result, route, type Host, type Location } from "../host"
 
-type Review = { token: string; main: string; chats: { id: string; title: string; archived: boolean }[] }
+type Review = { token: string; main: string; teardown?: string; chats: { id: string; title: string; archived: boolean }[] }
 
 type DraftTarget = { commitID: string } | { commitID: string; name: string; root: string }
 
@@ -149,7 +149,7 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
   matches: (s: Location) => boolean = h.current) {
   const { Dialog, Toast } = h.ctx.services
   const current = () => matches(s) && (s.id !== undefined || Dialog.IsOpen("jj-log-home"))
-  // Cleanup tickets belong to one location's plugin instance. Keep all three
+  // Cleanup tickets belong to one location's plugin instance. Keep all
   // RPCs on main when the source checkout itself is about to disappear.
   const moving = s.id && root === s.directory && canonical && canonical !== root
     ? { ...s, directory: canonical } : undefined
@@ -167,16 +167,25 @@ export async function cleanup(h: Host, s: Location, root: string, name: string, 
   if (!await Dialog.ConfirmAsync({
     title: `Clean up workspace ${name}?`, destructive: true, confirmLabel: "Clean up workspace",
     body: `${root}\nRevision ${commitID.slice(0, 12)}\n\n` +
+      (review.teardown ? `Run this shell command in the workspace before moving sessions:\n${review.teardown}\n\n` : "") +
       (moving ? `This session will move to ${review.main} before the workspace is removed.\n\n` : "") +
       "JJ may discard an empty, undescribed change. Removing this directory permanently deletes ignored files. " +
       "If cleanup stops, sessions already moved stay in main.\n\n" +
       (chats.length ? `Move ${chats.length} session${chats.length === 1 ? "" : "s"} to ${review.main}:\n${chats.join("\n")}` : "No linked sessions."),
   }) || !current()) return
   const confirmed = review
-  const ok = await h.act(s, cleaning, async () => {
+  let token = confirmed.token
+  const checkIdle = async () => {
     await idle(h, s, root, confirmed)
     if (!current()) throw new Error("Location changed. Review the workspace again.")
-    const moved = await h.jj<{ token: string }>(host, "workspaceMove", { token: confirmed.token })
+  }
+  if (confirmed.teardown && !await h.act(s, "Running workspace teardown…", async () => {
+    await checkIdle()
+    token = (await h.jj<{ token: string }>(host, "workspaceTeardown", { token })).token
+  }, false, matches)) return
+  const ok = await h.act(s, cleaning, async () => {
+    await checkIdle()
+    const moved = await h.jj<{ token: string }>(host, "workspaceMove", { token })
     try {
       await idle(h, s, root, confirmed)
       // The server verified the move. Desktop may still be applying its event.

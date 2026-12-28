@@ -11,6 +11,7 @@ import { worktreeOptions } from "./options"
 import { jjRepository } from "./repository"
 import { setupJJWorktrees } from "./server"
 import { workspaceActions } from "./cleanup"
+import { readTeardown, runTeardown } from "./teardown"
 import type { Plugin } from "@opencode/plugin"
 import type { WorktreeDefinition } from "@opencode/plugin/promise/worktree"
 
@@ -325,6 +326,52 @@ function service(main: string, directory: string, location = main) {
   } as unknown as Plugin.Context)
   return { chats, moves, state, actions, session }
 }
+
+test("cleanup runs only the reviewed main command, then rechecks before moving sessions", { timeout: 30_000 }, async () =>
+  fixture(async ({ base, root, jj }) => {
+    const path = join(base, "linked checkout")
+    await jj(["workspace", "add", "--colocate", "--name", "other", path])
+    const target = { root: path, name: "other", commitID: await jj(["log", "-r", "@", "--no-graph", "-T", "commit_id"], path) }
+    const { actions, moves, chats } = service(root, path)
+    const { signal } = context()
+    const configure = (teardown: string) => writeFile(join(root, ".jello.json"), JSON.stringify({ workspace: { teardown } }))
+    const inspect = () => actions.inspect(root, target, signal)
+    const command = `printf '%s\\n' "$PWD" "$JELLO_WORKSPACE_ROOT" "$JELLO_MAIN_ROOT" "$JELLO_WORKSPACE_NAME" "$JELLO_WORKSPACE_COMMIT" >> "$JELLO_MAIN_ROOT/result"`
+    await configure(command)
+    const review = await inspect()
+    assert.equal(review.teardown, command)
+    await assert.rejects(access(join(root, "result")))
+    await assert.rejects(actions.move(root, review.token, signal), /expired/)
+    const stale = await inspect()
+    await configure("echo failed >&2; exit 7")
+    await assert.rejects(actions.teardown(root, stale.token, signal), /teardown changed/)
+    await assert.rejects(actions.teardown(root, (await inspect()).token, signal), /exit 7.*failed/s)
+    assert.deepEqual(moves, [])
+    await access(path)
+    await configure(command)
+    const done = await actions.teardown(root, (await inspect()).token, signal)
+    assert.equal(await readFile(join(root, "result"), "utf8"), [path, path, root, "other", target.commitID, ""].join("\n"))
+    chats[1].time.busy = 1
+    await assert.rejects(actions.move(root, done.token, signal), /running work/)
+    assert.deepEqual(moves, [])
+    chats[1].time.idle = 2
+    const retry = await actions.teardown(root, (await inspect()).token, signal)
+    const moved = await actions.move(root, retry.token, signal)
+    await actions.remove(root, moved.token, signal)
+    assert.deepEqual(moves, ["a", "b"])
+    await assert.rejects(access(path))
+  }))
+
+test("teardown rejects bad configuration and bounds shell execution", async () => fixture(async ({ root }) => {
+  const config = join(root, ".jello.json")
+  for (const value of ["{", "null", '{"workspace":{"teardown":false}}']) {
+    await writeFile(config, value)
+    await assert.rejects(readTeardown(root), /jello.json/)
+  }
+  const target = { root, name: "test", commitID: "a".repeat(40) }
+  await assert.rejects(runTeardown("echo testing", root, target, { ...defaults, maxOutputBytes: 2 }, context().signal), /output limit/)
+  await assert.rejects(runTeardown("sleep 10 | cat", root, target, { ...defaults, writeTimeoutMs: 100 }, context().signal), /timed out/)
+}))
 
 test("cleanup checks identity, pending edits, staged files, busy and nested chats before any move", { timeout: 30_000 }, async () =>
   fixture(async ({ base, root, jj }) => {

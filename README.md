@@ -195,6 +195,8 @@ an existing workspace in a separate tab. Choose **Cleanup Workspace…** from
 a revision’s menu or right-click an idle session in the session list. You
 can clean up a linked JJ workspace without opening the session. Linked chats move to main and get a
 directory-change notice. JJ Log keeps the revision selected if it survives.
+Set [`workspace.teardown` in main’s `.jello.json`](docs/jj-worktrees.md#workspace-teardown)
+to run a shell command in the linked workspace before moving chats.
 [Review the cleanup safeguards](docs/jj-worktrees.md#cleanup-from-jj-log)
 before confirming: removing a workspace can permanently delete ignored files.
 

@@ -49,6 +49,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     let menuChoice = "Cleanup Workspace… · two"
     const hostCommands: string[] = []
     let cleanupBody = ""
+    let teardown: string | undefined
     let blocker = ""
     const workspaceCalls: Options[] = []
     const moves: Options[] = []
@@ -209,7 +210,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
                 workspaceResolve: { name: "two", main: "/work", commitID: logRows[1].commitID },
                 workspaceCreate: { directory: "/new" },
                 workspaceOpen: { directory: input.root },
-                workspaceInspect: { token: "before", main: "/work", chats: selfCleanup && selfCleanup !== "missing"
+                workspaceTeardown: { token: "torn-down" },
+                workspaceInspect: { token: "before", main: "/work", teardown, chats: selfCleanup && selfCleanup !== "missing"
                   ? [{ id: s.id, title: "This session", archived: false }] : [{ id: "ses_old", title: "Old", archived: true }] },
                 workspaceMove: { token: "moved" }, workspaceRemove: { removed: true },
               }[method]
@@ -1040,6 +1042,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     }
     confirm = false
     const beforeInspection = logCalls.filter(c => c.method === "log").length
+    teardown = "make dev-down"
     await chooseWorkspaceAction()
     home()
     await drain()
@@ -1050,6 +1053,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       assert.ok(menuItems.some(c => c.label === title && !c.disabled), title)
     assert.ok(!menuItems.some(c => c.label === "Diff against default branch" || c.label === "Commit working copy"))
     assert.match(cleanupBody, /ignored files.*Old \(archived\)/s)
+    assert.match(cleanupBody, /make dev-down/)
     assert.deepEqual(workspaceCalls.map(c => c.method), ["workspaceInspect"])
     assert.equal(workspaceCalls[0].root, "/two")
     confirm = true
@@ -1061,7 +1065,10 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     blocker = "late"
     await chooseWorkspaceAction()
     assert.equal(workspaceCalls.at(-1)?.method, "workspaceMove")
+    assert.equal(workspaceCalls.at(-2)?.method, "workspaceTeardown")
+    assert.equal(workspaceCalls.at(-1)?.token, "torn-down")
     assert.match(errors.pop()!, /Sessions moved to main/)
+    teardown = undefined
     blocker = ""
     await chooseWorkspaceAction()
     assert.deepEqual(workspaceCalls.slice(-3).map(c => c.method), ["workspaceInspect", "workspaceMove", "workspaceRemove"])

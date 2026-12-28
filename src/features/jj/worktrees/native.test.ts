@@ -51,7 +51,7 @@ test("native OpenCode create/refresh/remove uses Jello's JJ strategy", {
     await mkdir(join(env.XDG_CONFIG_HOME!, "opencode"))
     await writeFile(join(env.XDG_CONFIG_HOME!, "opencode", "opencode.json"), JSON.stringify({ plugins: [plugin] }))
     await writeFile(join(root, "example.txt"), "base\n")
-    await writeFile(join(root, ".gitignore"), "build/\n")
+    await writeFile(join(root, ".gitignore"), "build/\n.jello.json\n")
     await execute("jj", ["commit", "-m", "base"], { cwd: root, env })
     await execute("jj", ["bookmark", "set", "main", "-r", "@-"], { cwd: root, env })
     await writeFile(join(root, "example.txt"), "detached HEAD\n")
@@ -136,7 +136,13 @@ test("native OpenCode create/refresh/remove uses Jello's JJ strategy", {
     const archived = (await api("post", "/api/session", { title: "Archived", location: draft })).data.id
     await api("patch", `/api/session/${archived}`, { archived: true })
     const child = (await api("post", "/api/session", { title: "Child", parentID: open, location: draft })).data.id
+    await writeFile(join(root, ".jello.json"), JSON.stringify({ workspace: { teardown: "echo hook-failed >&2; exit 1" } }))
+    const failed = await rpc("workspaceInspect", target)
+    await assert.rejects(rpc("workspaceTeardown", { token: failed.token }), /hook-failed/)
+    const teardown = `mkdir -p "$JELLO_MAIN_ROOT/build" && pwd > "$JELLO_MAIN_ROOT/build/teardown"`
+    await writeFile(join(root, ".jello.json"), JSON.stringify({ workspace: { teardown } }))
     const review = await rpc("workspaceInspect", target)
+    assert.equal(review.teardown, teardown)
     assert.equal(review.main, root)
     assert.equal(review.chats.length, 3)
     assert.ok(review.chats.some((c: { id: string; archived: boolean }) => c.id === archived && c.archived))
@@ -150,7 +156,9 @@ test("native OpenCode create/refresh/remove uses Jello's JJ strategy", {
       }
     }
     await checkActivity()
-    const moved = await rpc("workspaceMove", { token: review.token })
+    const moveTicket = await rpc("workspaceTeardown", { token: review.token })
+    assert.equal((await readFile(join(root, "build/teardown"), "utf8")).trim(), draft.directory)
+    const moved = await rpc("workspaceMove", moveTicket)
     await checkActivity()
     for (const id of [archived, open, child]) {
       const chat = (await api("get", `/api/session/${id}`)).data

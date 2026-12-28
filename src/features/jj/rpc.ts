@@ -61,6 +61,7 @@ const workspaceTarget = {
 } as const
 const token = { type: "string", minLength: 36, maxLength: 36 } as const
 const cleanupStep = { type: "object", properties: { directory, token }, required: ["directory", "token"], additionalProperties: false } as const
+const cleanupErrors = { "workspace.cleanup": { type: "null" } } as const
 
 export const Status = Rpc.define({
   id: "jello.jj.status",
@@ -81,17 +82,25 @@ export const Status = Rpc.define({
       errors: { "workspace.changed": { type: "null" } },
     },
     workspaceInspect: {
+      errors: cleanupErrors,
       input: workspaceTarget,
-      output: { type: "object", properties: { token, main: directory, chats: { type: "array", items: {
+      output: { type: "object", properties: { token, main: directory, teardown: { type: "string" }, chats: { type: "array", items: {
         type: "object", properties: { id: { type: "string" }, title: { type: "string" }, archived: { type: "boolean" } },
         required: ["id", "title", "archived"], additionalProperties: false,
       } } }, required: ["token", "main", "chats"], additionalProperties: false },
     },
+    workspaceTeardown: {
+      errors: cleanupErrors,
+      input: cleanupStep,
+      output: { type: "object", properties: { token }, required: ["token"], additionalProperties: false },
+    },
     workspaceMove: {
+      errors: cleanupErrors,
       input: cleanupStep,
       output: { type: "object", properties: { token }, required: ["token"], additionalProperties: false },
     },
     workspaceRemove: {
+      errors: cleanupErrors,
       input: cleanupStep,
       output: { type: "object", properties: { removed: { type: "boolean" } }, required: ["removed"], additionalProperties: false },
     },

@@ -26,6 +26,13 @@ import type { StackWrite } from "./stack/model.ts"
 export async function setupJJ(ctx: Plugin.Context) {
   const diffBase = diffBaseOption(ctx.options.jjDiffBase)
   const workspaces = workspaceActions(ctx)
+  // OpenCode hides undeclared RPC errors, including teardown diagnostics.
+  function cleanupFailure(error: (type: "workspace.cleanup", message: string, data: null) => unknown) {
+    return (cause: unknown): never => {
+      if (!(cause instanceof Error) || cause.name === "AbortError") throw cause
+      throw error("workspace.cleanup", cause.message, null)
+    }
+  }
   const writes = new Map<string, Promise<unknown>>()
   function serialize<T>(directory: string, work: () => Promise<T>) {
     const next = (writes.get(directory) ?? Promise.resolve()).catch(() => {}).then(work)
@@ -46,17 +53,21 @@ export async function setupJJ(ctx: Plugin.Context) {
       return await workspaces.open(directory, target, signal) ??
         error("workspace.changed", "Workspace changed. Refresh JJ Log and select it again.", null)
     },
-    workspaceInspect(input, { signal }) {
+    workspaceInspect(input, { signal, error }) {
       const { directory, ...target } = input as { directory: string; root: string; name: string; commitID: string }
-      return workspaces.inspect(directory, target, signal)
+      return workspaces.inspect(directory, target, signal).catch(cleanupFailure(error))
     },
-    workspaceMove(input, { signal }) {
+    workspaceTeardown(input, { signal, error }) {
       const { directory, token } = input as { directory: string; token: string }
-      return workspaces.move(directory, token, signal)
+      return workspaces.teardown(directory, token, signal).catch(cleanupFailure(error))
     },
-    workspaceRemove(input, { signal }) {
+    workspaceMove(input, { signal, error }) {
       const { directory, token } = input as { directory: string; token: string }
-      return workspaces.remove(directory, token, signal)
+      return workspaces.move(directory, token, signal).catch(cleanupFailure(error))
+    },
+    workspaceRemove(input, { signal, error }) {
+      const { directory, token } = input as { directory: string; token: string }
+      return workspaces.remove(directory, token, signal).catch(cleanupFailure(error))
     },
     stack: (input, context) => readStack((input as { directory: string }).directory, diffBase, context.signal),
     stackWrite: (input, context) => {
