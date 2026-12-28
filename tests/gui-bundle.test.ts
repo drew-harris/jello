@@ -1081,20 +1081,15 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.ok(!controls.some(c => c.onContextMenu))
     await drain()
     dialogs.get(dialog)!.onDismiss()
-    for (const at of ["home.main", "new-session.composer.after"]) {
-      location.kind = at === "home.main" ? "home" : "draft"
-      controls.length = 0
-      slots.get(at)!.render(view, location)
-      const worktrees = controls.find(c => c.text === "Choose worktree")
-      if (location.kind === "draft") {
-        worktrees!.onPress()
-        assert.deepEqual(hostCommands, ["session.location.select"])
-      } else assert.equal(worktrees, undefined)
-      controls.find(c => c.text === "JJ Log")!.onPress()
-      home()
-      await drain()
-      if (at === "home.main") dialogs.get(dialog)!.onDismiss()
-    }
+    assert.equal(slots.has("home.main"), false)
+    location.kind = "draft"
+    controls.length = 0
+    slots.get("new-session.composer.after")!.render(view, location)
+    controls.find(c => c.text === "Choose worktree")!.onPress()
+    assert.deepEqual(hostCommands, ["session.location.select"])
+    controls.find(c => c.text === "JJ Log")!.onPress()
+    home()
+    await drain()
     draftTabs.push({ ...location, id: "original", active: true })
     composerText = "Keep my draft"
     const form = (id: string) => {

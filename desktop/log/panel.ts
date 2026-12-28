@@ -58,21 +58,19 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
     Dialog.Open("jj-log-home")
     task.defer(focus)
   }
-  for (const at of ["home.main", "new-session.composer.after"] as const) {
-    ctx.AddSlot({ id: at === "home.main" ? "home-log" : "draft-log", at, render(_view, props) {
-      return ui.row({ w: "full", justify: "center", gap: 6, py: 4 }, [
-        ui.button({ text: "JJ Log", size: "small", icon: "outline-list-changelog", variant: "ghost",
-          help: "Open JJ Log (⌘⇧J)", onPress: () => browse(props) }),
-        at === "new-session.composer.after" && ui.button({
-          text: "Choose worktree", size: "small", icon: "branch", variant: "ghost",
-          help: "Select an existing worktree for this draft",
-          onPress: () => {
-            if (!Commands.Run("session.location.select")) Toast.Info("Open JJ Log and choose Open workspace draft on a revision.")
-          },
-        }),
-      ])
-    } })
-  }
+  ctx.AddSlot({ id: "draft-log", at: "new-session.composer.after", render(_view, props) {
+    return ui.row({ w: "full", justify: "center", gap: 6, py: 4 }, [
+      ui.button({ text: "JJ Log", size: "small", icon: "outline-list-changelog", variant: "ghost",
+        help: "Open JJ Log (⌘⇧J)", onPress: () => browse(props) }),
+      ui.button({
+        text: "Choose worktree", size: "small", icon: "branch", variant: "ghost",
+        help: "Select an existing worktree for this draft",
+        onPress: () => {
+          if (!Commands.Run("session.location.select")) Toast.Info("Open JJ Log and choose Open workspace draft on a revision.")
+        },
+      }),
+    ])
+  } })
   let pendingBlur: Connection | undefined
   let activating: string | undefined
   function cancelActivation() {

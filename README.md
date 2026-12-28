@@ -179,8 +179,8 @@ Inspired by [jjui](https://github.com/idursun/jjui). The graph starts at the
 working copy when it’s in the log. Circles are mutable changes, diamonds are
 immutable, and a dotted line means a parent is outside the current view.
 
-On Home or New Session, choose a directory and click **JJ Log** or press
-**⌘⇧J**. Select a revision and press **n** or click **+** to create a child
+Choose a directory and press **⌘⇧J** on Home or New Session. On New Session,
+you can also click **JJ Log**. Select a revision and press **n** or click **+** to create a child
 change in that checkout. The log selects the new working copy and leaves
 the chat draft intact. Press **?** for actions, including Describe, Edit,
 Set bookmark, Squash, Rebase, Commit, Abandon and Git push. The popup
