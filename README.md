@@ -192,7 +192,8 @@ the current draft. **from HEAD** selects a base branch for a new worktree.
 Workspace labels end in `@`. Hover for full names and paths, or search by
 either. Right-click a revision and choose **Open workspace draft** to open
 an existing workspace in a separate tab. Choose **Cleanup Workspace…** from
-a revision’s menu or right-click an idle session in the session list. You
+a revision’s menu, an idle session’s context menu, or the command palette
+in an idle top-level project session. You
 can clean up a linked JJ workspace without opening the session. Linked chats move to main and get a
 directory-change notice. JJ Log keeps the revision selected if it survives.
 Set [`workspace.teardown` in main’s `.jello.json`](docs/jj-worktrees.md#workspace-teardown)

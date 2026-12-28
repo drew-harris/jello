@@ -1325,6 +1325,28 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       assert.deepEqual(errors, [])
     }
     duringRemoval = undefined
+    const cleanupCommand = commands.get("jj.cleanup-workspace")!
+    assert.equal(cleanupCommand.requiresSession, true)
+    const beforeCommand = workspaceCalls.length
+    for (const state of [{ busy: true }, { parentId: "ses_other" }, { projectId: "global" }, { projectId: "" }]) {
+      routed = { ...s, directory: "/two", ...state }
+      assert.equal(cleanupCommand.enabled(), false)
+      await cleanupCommand.run()
+    }
+    selfCleanup = "immediate"
+    routed = { ...s, directory: "/two" }
+    assert.equal(cleanupCommand.enabled(), true)
+    assert.equal(workspaceCalls.length, beforeCommand)
+    confirm = false
+    await cleanupCommand.run()
+    assert.match(cleanupBody, /This session will move to \/work/)
+    assert.deepEqual(workspaceCalls.slice(beforeCommand).map(c => c.method), ["workspaceResolve", "workspaceInspect"])
+    confirm = true
+    await cleanupCommand.run()
+    assert.deepEqual(workspaceCalls.slice(-4).map(c => [c.method, c.directory]), [
+      ["workspaceResolve", "/two"], ["workspaceInspect", "/work"], ["workspaceMove", "/work"], ["workspaceRemove", "/work"],
+    ])
+    assert.equal(routed, s)
     selfCleanup = ""
     const beforeRow = workspaceCalls.length
     assert.equal(cleanupMenu.title, "Cleanup Workspace…")

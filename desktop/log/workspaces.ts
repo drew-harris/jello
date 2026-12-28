@@ -106,42 +106,49 @@ async function readWorkspace<T>(read: () => Promise<T>, current: () => boolean) 
 
 export function setupSessionCleanup(h: Host, restore: (source: Session, main: Session, commitID: string) => void) {
   const { Sessions } = h.ctx.services
+  const eligible = (s?: Session | null) =>
+    s && !s.parentId && s.projectId && s.projectId !== "global" ? s : undefined
+  const ready = (s?: Session) => !!s && !s.busy && !h.working(s)
   // The menu supplies only an ID. Never guess between connected servers.
   const row = (id: string) => {
     const rows = Sessions.List({ server: "*" }).filter(s => s.id === id)
-    const s = rows.length === 1 ? rows[0] : undefined
-    return s && !s.parentId && s.projectId && s.projectId !== "global" ? s : undefined
+    return rows.length === 1 ? eligible(rows[0]) : undefined
   }
+  const active = () => eligible(Sessions.Routed())
+  h.ctx.AddCommand({
+    id: "jj.cleanup-workspace", title: "Cleanup Workspace…", group: "JJ", section: "session",
+    description: "Review this JJ workspace, move linked sessions to main and remove the workspace.",
+    keywords: "clean up worktree delete", requiresSession: true,
+    enabled: () => ready(active()),
+    run: () => run(active(), true),
+  })
   h.ctx.AddMenuItem({
     menu: "session.row", id: "jj.cleanup-workspace", title: "Cleanup Workspace…", icon: "close",
     when: id => !!row(id),
-    enabled: id => {
-      const s = row(id)
-      return !!s && !s.busy && !h.working(s)
-    },
-    async run(id) {
-      const s = row(id)
-      if (!s || s.busy) return
-      // Right-clicking a background session must not focus it or act on
-      // the routed tab. Recheck this row through confirmation and the move.
-      const matches = (expected: Location) => {
-        const session = Sessions.Get(id, s.serverId)
-        return !!session && session.id === id && session.serverId === s.serverId && !session.busy &&
-          session.projectId === s.projectId && session.directory === expected.directory
-      }
-      let target: Registration | undefined
-      if (!await h.act(s, "Finding JJ workspace…", async () => {
-        target = await readWorkspace(() => h.jj<Registration>(s, "workspaceResolve", { projectID: s.projectId }), () => matches(s))
-      }, false, matches) || !target || !matches(s)) return
-      const { name, commitID, main } = target
-      await cleanup(h, s, s.directory, name, commitID, main, moved => {
-        if (moved) restore(s, moved, commitID)
-        const active = Sessions.Routed()
-        if (active && active.serverId === s.serverId && active.projectId === s.projectId)
-          h.invalidate(active, "jj:log:")
-      }, matches)
-    },
+    enabled: id => ready(row(id)),
+    run: id => run(row(id), false),
   })
+
+  async function run(s: Session | undefined, routed: boolean) {
+    if (!s || !ready(s)) return
+    // Palette actions follow focus; a background row stays independent of it.
+    const matches = (expected: Location) => {
+      const session = routed ? Sessions.Routed() : Sessions.Get(s.id, s.serverId)
+      return !!session && session.id === s.id && session.serverId === s.serverId && !session.busy &&
+        !session.parentId && session.projectId === s.projectId && session.directory === expected.directory
+    }
+    let target: Registration | undefined
+    if (!await h.act(s, "Finding JJ workspace…", async () => {
+      target = await readWorkspace(() => h.jj<Registration>(s, "workspaceResolve", { projectID: s.projectId }), () => matches(s))
+    }, false, matches) || !target || !matches(s)) return
+    const { name, commitID, main } = target
+    await cleanup(h, s, s.directory, name, commitID, main, moved => {
+      if (moved) restore(s, moved, commitID)
+      const current = Sessions.Routed()
+      if (current && current.serverId === s.serverId && current.projectId === s.projectId)
+        h.invalidate(current, "jj:log:")
+    }, matches)
+  }
 }
 
 export async function cleanup(h: Host, s: Location, root: string, name: string, commitID: string,

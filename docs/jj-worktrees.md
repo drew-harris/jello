@@ -112,8 +112,9 @@ draft. The original draft stays open. Jello copies plain text when it can
 verify the new, empty composer. Attachments and quotes stay in the original.
 
 Right-click the revision and choose **Cleanup Workspace…** for the desired
-workspace. You can also right-click an idle session in the session list and
-choose **Cleanup Workspace…** without opening it. Jello checks the selected
+workspace. In an idle top-level project session, choose **Cleanup Workspace…**
+from the command palette. You can also right-click an idle session in the
+session list and choose the same action without opening it. Jello checks the selected
 session’s directory on demand. Only linked JJ workspace roots are eligible.
 Check the directory, commit and list of sessions, including archived sessions.
 **Ignored files in a colocated workspace are permanently deleted.** Move
@@ -159,7 +160,7 @@ in the main checkout on the OpenCode server:
 }
 ```
 
-Both the JJ Log and session menus show the command for confirmation. Jello
+Every cleanup entry point shows the command for confirmation. Jello
 runs it once per cleanup attempt in the linked workspace, before moving any
 sessions. Review any scripts it calls: relative paths resolve in that workspace.
 Use a command that can safely run again if a later check stops cleanup.
