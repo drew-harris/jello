@@ -42,7 +42,7 @@ export async function snapshot(tools: Tools, signal: AbortSignal, root: string, 
     "commit_id", `json(${current}.map(|w| w.name()))`, `json(${current}.map(|w| w.root()))`,
     "json(parents.map(|p| p.commit_id()))",
   ].join(' ++ "\\n" ++ ')
-  const { stdout } = await tools.jj(["log", "--no-graph", "-r", "@", "-T", `if(!conflict, ${template})`], root, signal)
+  const { stdout } = await tools.removalSnapshot(root, signal, `if(!conflict, ${template})`)
   const [head, names, roots, parents] = stdout.split("\n")
   if (head !== commitID || names !== JSON.stringify([name]) || roots !== JSON.stringify([root]))
     throw new Error("Workspace changed or has conflicts. Refresh JJ Log and review it again.")

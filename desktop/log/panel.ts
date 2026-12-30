@@ -376,7 +376,13 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
         files: () => files(row), diff: () => diff(row, file?.path), pin: () => mark(row), rebase: () => startRebase(row),
         commit: () => commit(s), copy,
       })
-      const commands = active ? commandsFor(active) : []
+      const menuCommands = active ? commandsFor(active) : []
+      const targets = menuCommands.filter(c => c.cleanup)
+      const commands = targets.length > 1 ? [
+        ...menuCommands.filter(c => !c.cleanup),
+        { title: "Cleanup Workspace…", key: "shift+x", icon: "close" as const, disabled: working,
+          run: () => openMenu(s, targets) },
+      ] : menuCommands
       const assistance = () => help(h, s, active, detail ? [
         { title: s.id ? "Open in JJ Diff" : "Show preview", key: "d / Enter", icon: "split", run: () => diff(active, file?.path) },
         { title: "Return to revisions", key: "h / ←", icon: "arrow-left", run: back },
@@ -480,7 +486,7 @@ export function setupLog(h: Host, open: OpenDiff, actionsFor: ActionsFor, commit
             active && !source && tool("plus-small", "New change (n)", () => actions.find(a => a.id === "new")!.run(active), !!working),
             active && !source && !s.id && tool("branch-out", "New workspace draft (w)", () => commands.find(c => c.key === "w")?.run(), !!working),
             active && ui.iconButton({ ...toolSize, key: "log-actions", icon: "outline-dots", label: "Revision actions",
-              help: "Revision actions", onPress: () => openMenu(s, commands) }),
+              help: "Revision actions", onPress: () => openMenu(s, menuCommands) }),
           ]),
         (!data || !!history.error) && ui.col({ w: "full", pad: 10, maxH: 160, scrollY: true }, [
           feedback(history, saved.restore ? "Restoring revision in JJ log…" : "Reading JJ log…"),

@@ -16,6 +16,7 @@ type Command = {
   icon: IconName
   disabled?: string
   danger?: boolean
+  cleanup?: boolean
   run(): void | Promise<void>
 }
 
@@ -45,10 +46,12 @@ export function rowCommands(h: Host, session: Location, row: TreeCommit, actions
       run: () => draft(h, session, { root, name, commitID: row.commitID }) })
     const current = root === session.directory
     if (root === opts.canonical || (current && (!session.id || !opts.canonical))) continue
-    commands.push({ title: `Cleanup Workspace… · ${label}`, icon: "close", danger: true,
+    commands.push({ title: `Cleanup Workspace… · ${label}`, icon: "close", danger: true, cleanup: true,
       disabled: busy || (current && session.id && session.busy ? "Wait for this session to finish." : undefined),
       run: () => opts.cleanup(root, name) })
   }
+  const targets = commands.filter(c => c.cleanup)
+  if (targets.length === 1) targets[0].key = "shift+x"
   commands.push({ title: "Rebase onto…", key: "r", icon: "fork", run: opts.rebase,
     disabled: busy || (row.immutable || isRoot(row) ? "An immutable change cannot be moved." : undefined) })
   if (row.current) commands.push({ title: "Commit working copy", key: "c", icon: "check", disabled: busy, run: opts.commit })

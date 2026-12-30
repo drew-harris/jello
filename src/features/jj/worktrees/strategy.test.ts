@@ -327,6 +327,56 @@ function service(main: string, directory: string, location = main) {
   return { chats, moves, state, actions, session }
 }
 
+test("cleanup updates a stale linked checkout and verifies the selected revision", { timeout: 30_000 }, async () =>
+  fixture(async ({ base, root, jj }) => {
+    const path = join(base, "linked")
+    await jj(["workspace", "add", "--colocate", "--name", "other", path])
+    await writeFile(join(path, "tracked.txt"), "keep this change\n")
+    await jj(["status"], path)
+    await writeFile(join(root, "new.txt"), "updated from main\n")
+    await jj(["rebase", "-r", "other@", "-d", "@"])
+    const commitID = await jj(["log", "--no-graph", "-r", "other@", "-T", "commit_id"])
+    await assert.rejects(jj(["--config", "snapshot.auto-update-stale=false", "status"], path), /working copy is stale/)
+    const { actions, state } = service(root, path)
+    const { signal } = context()
+    const review = await actions.inspect(root, { root: path, name: "other", commitID }, signal)
+    const moved = await actions.move(root, review.token, signal)
+    await actions.remove(root, moved.token, signal)
+    await assert.rejects(access(path))
+    assert.ok(state.refreshed)
+    assert.equal(await jj(["file", "show", "-r", commitID, "tracked.txt"]), "keep this change\n")
+  }))
+
+test("cleanup preserves unsnapshotted edits on JJ’s divergent revision after a stale update", { timeout: 30_000 }, async () =>
+  fixture(async ({ base, root, jj }) => {
+    const path = join(base, "linked")
+    await jj(["workspace", "add", "--colocate", "--name", "other", path])
+    await writeFile(join(path, "tracked.txt"), "unsnapshotted edit\n")
+    await writeFile(join(root, "new.txt"), "updated from main\n")
+    await jj(["rebase", "-r", "other@", "-d", "@"])
+    const commitID = await jj(["log", "--no-graph", "-r", "other@", "-T", "commit_id"])
+    const { actions } = service(root, path)
+    const { signal } = context()
+    const review = await actions.inspect(root, { root: path, name: "other", commitID }, signal)
+    const moved = await actions.move(root, review.token, signal)
+    await actions.remove(root, moved.token, signal)
+    assert.equal(await jj(["file", "show", "-r", 'files("tracked.txt") & ~::@', "tracked.txt"]), "unsnapshotted edit\n")
+  }))
+
+test("native removal handles stale workspaces with and without force", { timeout: 30_000 }, async () =>
+  fixture(async ({ base, root, jj }) => {
+    const strategy = createJJWorktreeStrategy(root, defaults)
+    for (const force of [false, true]) {
+      const directory = join(base, "linked")
+      await jj(["workspace", "add", "--colocate", "--name", "other", directory])
+      await writeFile(join(root, "new.txt"), `updated from main ${force}\n`)
+      await jj(["rebase", "-r", "other@", "-d", "@"])
+      await assert.rejects(jj(["--config", "snapshot.auto-update-stale=false", "status"], directory), /working copy is stale/)
+      await strategy.remove({ directory, force }, context())
+      await assert.rejects(access(directory))
+    }
+  }))
+
 test("cleanup reviews populated submodules and rejects newly populated paths", { timeout: 30_000 }, async () =>
   fixture(async ({ base, root, jj }) => {
     const path = join(base, "linked")

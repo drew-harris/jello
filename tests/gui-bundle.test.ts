@@ -236,8 +236,8 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
               const linked = expected === "/two"
               if (!linked && i === 1 && (selfCleanup === "removed" || selfCleanup === "delayed" && !input.revset)) return []
               return [{ ...row, current: linked ? i === 1 : i === 0,
-                workspaceNames: i === 0 ? ["default"] : linked ? row.workspaceNames : [],
-                workspaceRoots: i === 0 ? ["/work"] : linked ? row.workspaceRoots : [] }]
+                workspaceNames: i === 0 ? ["default"] : linked ? row.workspaceNames.slice(selfCleanup === "immediate" ? 1 : 0) : [],
+                workspaceRoots: i === 0 ? ["/work"] : linked ? row.workspaceRoots.slice(selfCleanup === "immediate" ? 1 : 0) : [] }]
             })
             const output = {
               bookmarks: ["main", "feature"], changedFiles: [{ path: "one.ts", status: "modified" }],
@@ -1196,6 +1196,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.match(home(), /Reading JJ log/)
     await drain()
     assert.match(home(), /one@  two@/)
+    assert.ok(!controls.find(c => c.key === "jello-log")!.keys.includes("shift+x"))
     await press("j")
     home()
     await load()
@@ -1231,6 +1232,13 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     assert.match(cleanupBody, /permanently deletes all files.*vendor\/btorrent/s)
     assert.deepEqual(workspaceCalls.map(c => c.method), ["workspaceInspect"])
     assert.equal(workspaceCalls[0].root, "/two")
+    home()
+    await press("shift+x")
+    assert.equal(workspaceCalls.length, 1)
+    await pickFromMenu()
+    assert.deepEqual(menuItems.map(c => c.label), ["Cleanup Workspace… · one", "Cleanup Workspace… · two"])
+    assert.equal(workspaceCalls.at(-1)?.root, "/two")
+    assert.equal(workspaceCalls.at(-1)?.method, "workspaceInspect")
     confirm = true
     for (blocker of ["active", "inbox", "/job", "/terminal", "/shell", "/pty"]) {
       await chooseWorkspaceAction()
@@ -1445,7 +1453,7 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
     for (selfCleanup of ["busy", "missing", "switched", "immediate", "delayed", "removed"]) {
       routed = { ...s, directory: "/two", busy: selfCleanup === "busy" }
       coldMain = selfCleanup === "immediate"
-      const before = workspaceCalls.length
+      const before: number = workspaceCalls.length
       focusLog()
       log()
       await drain()
@@ -1455,14 +1463,20 @@ test("Desktop package routes reads per server, coalesces refreshes and sends /si
       await pickFromMenu()
       assert.ok(!menuItems.some(c => c.label === "Cleanup Workspace… · default"))
       log()
-      await controls.filter(c => c.onContextMenu)[1].onContextMenu({ x: 1, y: 2 })
-      await pickFromMenu()
+      if (selfCleanup === "immediate") {
+        await key("j")
+        log()
+        await key("shift+x")
+      } else {
+        await controls.filter(c => c.onContextMenu)[1].onContextMenu({ x: 1, y: 2 })
+        await pickFromMenu()
+      }
       if (selfCleanup === "busy") {
         assert.equal(menuItems.find(c => c.label === menuChoice)?.disabled, true)
         assert.equal(workspaceCalls.length, before)
         continue
       }
-      assert.ok(menuItems.some(c => c.label === menuChoice && !c.disabled))
+      if (selfCleanup !== "immediate") assert.ok(menuItems.some(c => c.label === menuChoice && !c.disabled))
       if (selfCleanup === "missing") {
         assert.deepEqual(workspaceCalls.slice(before).map(c => c.method), ["workspaceInspect"])
         assert.match(errors.pop()!, /verify this session/)

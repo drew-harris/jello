@@ -207,9 +207,13 @@ session uses the target, including force removal. This check is best-effort, not
 a filesystem lock, and cannot detect another server, external process or every
 background task.
 
-Stale working copies are not automatically repaired. Follow JJ's error and inspect
-the workspace before deciding to run `jj workspace update-stale`. A cancelled,
-timed-out or failed creation can leave a partial workspace. Jello leaves it intact
+During cleanup review and native non-force removal, Jello enables JJ’s
+`snapshot.auto-update-stale` for the linked checkout’s snapshot only. This can
+update files before you confirm deletion. JJ may preserve local edits on a
+separate divergent revision. If the resulting commit differs from
+the one selected in JJ Log or has conflicts, cleanup stops for review.
+
+A cancelled, timed-out or failed creation can leave a partial workspace. Jello leaves it intact
 and reports the destination and underlying failure; inspect JJ inventory and files
 before retrying. Removal failures likewise propagate rather than claiming success.
 

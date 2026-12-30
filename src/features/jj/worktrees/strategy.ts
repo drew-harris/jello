@@ -35,6 +35,12 @@ export function workspaceTools(canonical: string, options: JJWorktreeOptions) {
     cwd, signal, timeout: write ? options.writeTimeoutMs : options.readTimeoutMs, maxBuffer: options.maxOutputBytes,
   }, options.command)
 
+  // Let JJ repair only the linked checkout being inspected, then evaluate
+  // the safety checks against the resulting snapshot in the same command.
+  function removalSnapshot(root: string, signal: AbortSignal, template: string) {
+    return jj(["log", "--config", "snapshot.auto-update-stale=true", "--no-graph", "-r", "@", "-T", template], root, signal, true)
+  }
+
   async function repository(directory: string, signal: AbortSignal) {
     signal.throwIfAborted()
     const [anchor, target] = await Promise.all([jjRepository(canonical), jjRepository(directory)])
@@ -123,7 +129,7 @@ export function workspaceTools(canonical: string, options: JJWorktreeOptions) {
       return result
     })
   }
-  return { repository, jj, workspaces, capabilities, removal }
+  return { repository, jj, workspaces, capabilities, removal, removalSnapshot }
 }
 
 export function createJJWorktreeStrategy(
@@ -131,7 +137,7 @@ export function createJJWorktreeStrategy(
   options: JJWorktreeOptions,
   beforeRemove?: (directory: string, signal: AbortSignal) => Promise<void>,
 ): WorktreeDefinition {
-  const { repository, jj, workspaces, capabilities, removal } = workspaceTools(canonical, options)
+  const { repository, jj, workspaces, capabilities, removal, removalSnapshot } = workspaceTools(canonical, options)
   return {
     id: JJ_WORKTREE_STRATEGY,
     async list(sourceDirectory, { signal }) {
@@ -210,7 +216,7 @@ export function createJJWorktreeStrategy(
       await removal(input.directory, signal, async target => {
         await beforeRemove?.(target.root, signal)
         if (!input.force) {
-          const { stdout } = await jj(["log", "--no-graph", "-r", "@", "-T", "empty"], target.root, signal, true)
+          const { stdout } = await removalSnapshot(target.root, signal, "empty")
           if (stdout.trim() !== "true") throw new Worktree.OperationError({ message: "This JJ workspace contains changes. Confirm force removal to snapshot them and delete the checkout.", forceRequired: true })
           const sparse = await jj(["sparse", "list", "--ignore-working-copy"], target.root, signal)
           if (sparse.stdout.trim() !== ".") {

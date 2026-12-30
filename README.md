@@ -226,6 +226,7 @@ before confirming: removing a workspace can permanently delete ignored files.
 | Keys | Action |
 | --- | --- |
 | **w** | Create a workspace with the selected commit as its parent and automatically switch to a new draft there. The original draft keeps its text and attachments. |
+| **Shift+X** | Review cleanup for the selected revision’s linked workspace. If several share the revision, choose one first. |
 | **j / k**, **↓ / ↑** | Move through revisions or files. **Shift+J / K** follows a parent or child in the graph. **@** jumps to the working copy. |
 | **Ctrl+D / Ctrl+U** | Scroll the diff preview down / up half a page while keeping the selected revision or file. |
 | **/**, **Shift+L** | Search loaded revisions locally, or edit the JJ revset. In the revset picker, use **↑ / ↓** for presets and recent queries, **Tab** to edit, **Enter** to apply. An empty revset restores the default. |
